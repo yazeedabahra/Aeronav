@@ -51,6 +51,11 @@ internal object CameraSettings {
         e.apply()
     }
 
+    fun readPerformance(context:Context)=PerformanceProfile.values().firstOrNull{it.name==prefs(context).getString("performance_profile","BALANCED")} ?: PerformanceProfile.BALANCED
+    fun savePerformance(context:Context,p:PerformanceProfile){prefs(context).edit().putString("performance_profile",p.name).apply()}
+    fun readInference(context:Context)=InferencePreference.values().firstOrNull{it.name==prefs(context).getString("inference_preference","AUTO")} ?: InferencePreference.AUTO
+    fun saveInference(context:Context,p:InferencePreference){prefs(context).edit().putString("inference_preference",p.name).apply()}
+
     fun readCanvasRenderer(context:Context):Boolean=prefs(context).getBoolean("canvas_renderer",true)
     fun saveCanvasRenderer(context:Context,enabled:Boolean){prefs(context).edit().putBoolean("canvas_renderer",enabled).apply()}
 

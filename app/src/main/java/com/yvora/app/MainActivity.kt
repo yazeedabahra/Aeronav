@@ -109,9 +109,9 @@ class MainActivity : LocalizedActivity() {
                     txtEngineState.setTextColor(tint(if (handDetected) R.color.accent_green else R.color.accent))
                     txtStatus.text = "$summary\n${uiStatus(debugInfo)}\n${uiStatus(service.gestureDispatch)}"
                     val rate = service.resultRate
-                    txtResultRate.text = if (rate > 0f) String.format(java.util.Locale.ROOT, "%.1f", rate) + " /s" else "—"
+                    txtResultRate.text = if (rate > 0f) String.format(java.util.Locale.ROOT, "%.1f /s • Hand %.1f /s", rate,service.handResultRate) else "—"
                     txtFrameAge.text = if (service.frameAgeMs >= 0) "${service.frameAgeMs} ms" else "—"
-                    txtProfile.text = uiStatus(service.powerStatus)+"\n"+if(service.canvasActive) {
+                    txtProfile.text = uiStatus(service.powerStatus)+"\n"+service.pipelineLabel+"\n"+if(service.canvasActive) {
                         val fps=service.cursorDrawRate
                         localized("Canvas renderer • moving draw rate: ","محرك الرسم • معدل الرسم أثناء الحركة: ")+
                             if(fps>0f) String.format(java.util.Locale.ROOT,"%.1f /s",fps) else "—"
@@ -141,6 +141,34 @@ class MainActivity : LocalizedActivity() {
         bindViews()
         setupButtons()
         setupCalibration()
+        findViewById<android.widget.Spinner>(R.id.spinnerPerformance).apply {
+            adapter=android.widget.ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,PerformanceProfile.values().map{it.title()})
+            setSelection(CameraSettings.readPerformance(this@MainActivity).ordinal)
+            onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
+                override fun onNothingSelected(parent:android.widget.AdapterView<*>?){}
+                override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:android.view.View?,position:Int,id:Long){
+                    val value=PerformanceProfile.values()[position]
+                    if(value!=CameraSettings.readPerformance(this@MainActivity)){
+                        CameraSettings.savePerformance(this@MainActivity,value)
+                        toast(localized("Restart engine to apply performance profile.","أعد تشغيل المحرك لتطبيق مستوى الأداء."))
+                    }
+                }
+            }
+        }
+        findViewById<android.widget.Spinner>(R.id.spinnerInference).apply {
+            adapter=android.widget.ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,InferencePreference.values().map{it.title()})
+            setSelection(CameraSettings.readInference(this@MainActivity).ordinal)
+            onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
+                override fun onNothingSelected(parent:android.widget.AdapterView<*>?){}
+                override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:android.view.View?,position:Int,id:Long){
+                    val value=InferencePreference.values()[position]
+                    if(value!=CameraSettings.readInference(this@MainActivity)){
+                        CameraSettings.saveInference(this@MainActivity,value)
+                        toast(localized("Restart engine to apply inference delegate.","أعد تشغيل المحرك لتطبيق معالج التحليل."))
+                    }
+                }
+            }
+        }
         findViewById<Switch>(R.id.switchCanvasRenderer).apply {
             isChecked=CameraSettings.readCanvasRenderer(this@MainActivity)
             setOnCheckedChangeListener { _,enabled->

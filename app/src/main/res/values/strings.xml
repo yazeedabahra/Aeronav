@@ -77,4 +77,7 @@
 <string name="canvas_renderer">Smooth canvas renderer (restart engine)</string>
 <string name="canvas_renderer_help">Draw both cursors in one fixed overlay instead of moving windows. Turn off if another app blocks touches.</string>
 <string name="performance_session">Local performance test (up to 30 min)</string>
+<string name="performance_profile">Tracking performance target</string>
+<string name="inference_delegate">Inference processor (restart)</string>
+<string name="performance_help">Ultra is experimental. Keep responsive mode enabled; try one hand and compare CPU/GPU with the local performance test. Heat protection remains active.</string>
 </resources>

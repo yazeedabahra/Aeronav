@@ -6,6 +6,8 @@ import kotlin.math.hypot
 internal class FramePacer(private val minimumIntervalMs: Long) {
     private var lastStart = -1L
     private var averageCostMs = 0.0
+    private val fast=FastCadence()
+    private var fastInterval=33L
     val intervalMs: Long
         get() = maxOf(minimumIntervalMs, (averageCostMs * 1.35).toLong().coerceAtMost(300L))
 
@@ -18,7 +20,16 @@ internal class FramePacer(private val minimumIntervalMs: Long) {
         return lastStart < 0L || nowMs - lastStart >= interval
     }
 
-    fun started(nowMs: Long) { lastStart = nowMs }
+    fun canStartFast(nowMs:Long,requestedMs:Long):Boolean {
+        fastInterval=maxOf(requestedMs,(averageCostMs*1.12).toLong().coerceAtMost(320L))
+        val costGate=(averageCostMs*1.05).toLong()
+        return (lastStart<0 || nowMs-lastStart>=costGate) && fast.ready(nowMs,fastInterval)
+    }
+    fun started(nowMs: Long,highThroughput:Boolean=false) {
+        lastStart = nowMs
+        if(highThroughput)fast.started(nowMs,fastInterval) else fast.reset()
+    }
+    fun reset(){lastStart=-1;averageCostMs=0.0;fast.reset()}
 
     fun finished(costMs: Long) {
         val sample = costMs.coerceAtLeast(1L).toDouble()

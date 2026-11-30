@@ -130,7 +130,7 @@ class YvoraService : LifecycleService() {
         }
     }
 
-     internal fun diagnosticState(): String = "engine_running=$cameraRunning; calibration=$calibrationMode; thermal_status=${if (Build.VERSION.SDK_INT >= 29) thermalLevel.toString() else "unavailable"}; battery_temp_tenths_c=${batteryTenths ?: "unavailable"}; analysis_target_ms=$analysisIntervalMs; analysis_resolution=${analysisWidth}x$analysisHeight; distance_detail=$usingDistanceDetail; accessibility_connected=${YvoraAccessibilityService.isEnabled()}; cursor_canvas=$canvasActive; cursor_draws_per_second=${cursorDrawRate.toInt()}; cursor_draw_gap_ms=${cursorCanvas?.lastDrawGapMs ?: 0}; tracking_results_per_second=${resultRate.toInt()}; frame_age_ms=$frameAgeMs"
+     internal fun diagnosticState(): String = "engine_running=$cameraRunning; calibration=$calibrationMode; thermal_status=${if (Build.VERSION.SDK_INT >= 29) thermalLevel.toString() else "unavailable"}; battery_temp_tenths_c=${batteryTenths ?: "unavailable"}; analysis_target_ms=$analysisIntervalMs; analysis_resolution=${analysisWidth}x$analysisHeight; distance_detail=$usingDistanceDetail; accessibility_connected=${YvoraAccessibilityService.isEnabled()}; cursor_canvas=$canvasActive; cursor_draws_per_second=${cursorDrawRate.toInt()}; cursor_draw_gap_ms=${cursorCanvas?.lastDrawGapMs ?: 0}; tracking_results_per_second=${resultRate.toInt()}; hand_results_per_second=${handResultRate.toInt()}; frame_age_ms=$frameAgeMs; performance_profile=${performanceProfile.name}; delegate=${activeDelegate.name}; prep_ms=${pipelineStats.prep.toInt()}; inference_ms=${pipelineStats.inference.toInt()}; worker_ms=${pipelineStats.total.toInt()}"
     var gestureDispatch = "No command yet"
         private set
     var screenWidth = 0
@@ -146,6 +146,18 @@ class YvoraService : LifecycleService() {
     private lateinit var framePacer: FramePacer
     private var lowRamDevice = false
     private var responsiveMode=true
+    private var performanceProfile=PerformanceProfile.BALANCED
+    private var inferencePreference=InferencePreference.AUTO
+    @Volatile private var highThroughput=false
+    @Volatile private var activeDelegate=Delegate.CPU
+    @Volatile private var pipelineStats=PipelineStats()
+    private val framePrep=CameraFramePrep()
+    private var gpuFailures=0
+    private var rateHandFrames=0
+    var handResultRate=0f
+        private set
+    val pipelineLabel:String get(){val p=pipelineStats;return if(p.samples==0) activeDelegate.name else activeDelegate.name+" • "+localized("Prep","تجهيز")+" "+p.prep.toInt()+" ms • "+localized("Inference","تحليل")+" "+p.inference.toInt()+" ms • "+localized("Worker","معالجة")+" "+p.total.toInt()+" ms"}
+    private val fastRender get()=highThroughput && canvasActive
     @Volatile private var boostInference=false
     private var cameraDetail = CameraDetail.AUTO
     private var calibrationMode = false
@@ -303,20 +315,24 @@ class YvoraService : LifecycleService() {
     private var rateWindowCount = 0
 
     // Called on main thread for delivered tracking results only.
-    private fun recordTelemetry(frameTime: Long) {
+    private fun recordTelemetry(frameTime: Long,hasHand:Boolean) {
         val now = SystemClock.uptimeMillis()
         frameAgeMs = (now - frameTime).coerceAtLeast(0L)
         LocalPerformance.frame(frameAgeMs,now)
         if (rateWindowStart < 0L) {
             rateWindowStart = now
             rateWindowCount = 0
+            rateHandFrames=0
         } else {
             rateWindowCount++
+            if(hasHand)rateHandFrames++
             val elapsed = now - rateWindowStart
             if (elapsed >= 1000L) {
                 resultRate = rateWindowCount * 1000f / elapsed
+                handResultRate=rateHandFrames*1000f/elapsed
                 rateWindowStart = now
                 rateWindowCount = 0
+                rateHandFrames=0
             }
         }
     }
@@ -336,6 +352,8 @@ class YvoraService : LifecycleService() {
         lowRamDevice = activityManager.isLowRamDevice || activityManager.memoryClass <= 128
         cameraDetail = CameraSettings.readDetail(this)
         responsiveMode=CameraSettings.readResponsive(this)
+        performanceProfile=CameraSettings.readPerformance(this)
+        inferencePreference=CameraSettings.readInference(this)
         dualHandMode = CameraSettings.readDualHand(this)
         val requestedMode=CameraSettings.readDualMode(this)
         dualMode=if(!dualHandMode && requestedMode in listOf(DualMode.ZOOM,DualMode.ROTATE)) DualMode.NORMAL else requestedMode
@@ -351,7 +369,7 @@ class YvoraService : LifecycleService() {
             cursor.recognizer.configureAssist(CameraSettings.readAssist(this), CameraSettings.readAssistLevel(this))
         }
         framePacer = FramePacer(if (lowRamDevice) 100L else 66L)
-        thermalPolicy = ThermalPolicy(lowRamDevice,responsiveMode)
+        thermalPolicy = ThermalPolicy(lowRamDevice,responsiveMode,performanceProfile)
         powerManager = getSystemService(POWER_SERVICE) as PowerManager
 
         val metrics = resources.displayMetrics
@@ -425,7 +443,7 @@ class YvoraService : LifecycleService() {
         cameraExecutor.execute {
             try { handLandmarker?.close() } catch (e: Exception) {
                 Log.e(TAG, "landmarker close error: ${e.message}")
-            } finally { handLandmarker = null }
+            } finally { handLandmarker = null;framePrep.clear() }
         }
         cameraExecutor.shutdown()
 
@@ -464,35 +482,32 @@ class YvoraService : LifecycleService() {
     // MEDIAPIPE INIT
     // -------------------------------------------------------
 
+    // Always create, infer and close on the same camera worker, especially for GPU.
+    private fun createDetector(delegate:Delegate):HandLandmarker {
+        val baseOptions=BaseOptions.builder().setDelegate(delegate).setModelAssetPath("hand_landmarker.task").build()
+        val options=HandLandmarker.HandLandmarkerOptions.builder().setBaseOptions(baseOptions)
+            .setMinHandDetectionConfidence(.5f).setMinTrackingConfidence(.5f).setMinHandPresenceConfidence(.5f)
+            .setNumHands(if(dualHandMode)2 else 1).setRunningMode(RunningMode.VIDEO).build()
+        return HandLandmarker.createFromOptions(this,options)
+    }
     private fun initMediaPipe() {
-        try {
-            val files = assets.list("") ?: emptyArray()
-            if (!files.contains("hand_landmarker.task")) {
-                Log.e(TAG, "hand_landmarker.task not found in assets")
-                return
-            }
-
-            val baseOptions = BaseOptions.builder()
-                .setDelegate(Delegate.CPU)
-                .setModelAssetPath("hand_landmarker.task")
-                .build()
-
-            val options = HandLandmarker.HandLandmarkerOptions.builder()
-                .setBaseOptions(baseOptions)
-                .setMinHandDetectionConfidence(0.5f)
-                .setMinTrackingConfidence(0.5f)
-                .setMinHandPresenceConfidence(0.5f)
-                .setNumHands(if (dualHandMode) 2 else 1)
-                .setRunningMode(RunningMode.VIDEO)
-                .build()
-
-            handLandmarker = HandLandmarker.createFromOptions(this, options)
-            Log.d(TAG, "HandLandmarker ready")
-
-        } catch (e: Exception) {
-            DiagnosticCounters.error()
-            Log.e(TAG, "MediaPipe init failed: ${e.message}", e)
-        }
+        val tryGpu=inferencePreference==InferencePreference.GPU ||
+            (inferencePreference==InferencePreference.AUTO && performanceProfile==PerformanceProfile.ULTRA && responsiveMode)
+        if(tryGpu)try{
+            handLandmarker=createDetector(Delegate.GPU);activeDelegate=Delegate.GPU;return
+        }catch(e:Exception){Log.w(TAG,"GPU unavailable, trying CPU",e)}
+        try{handLandmarker=createDetector(Delegate.CPU);activeDelegate=Delegate.CPU}
+        catch(e:Exception){DiagnosticCounters.error();Log.e(TAG,"MediaPipe init failed",e)}
+    }
+    private fun fallbackToCpu(epoch:Long){
+        // Worker-only. Drop gesture state before accepting a frame from a different detector.
+        try{handLandmarker?.close()}catch(_:Exception){}
+        handLandmarker=null
+        try{
+            handLandmarker=createDetector(Delegate.CPU);activeDelegate=Delegate.CPU;gpuFailures=0
+            pipelineStats=PipelineStats();framePacer.reset()
+            mainHandler.post{if(!stopped && epoch==cameraEpoch)forceHidePointer()}
+        }catch(e:Exception){Log.e(TAG,"CPU fallback failed",e);mainHandler.post{if(!stopped)stopSelf()}}
     }
 
     // -------------------------------------------------------
@@ -519,6 +534,7 @@ class YvoraService : LifecycleService() {
             ?.takeIf { it in 0..1000 }
         thermalPolicy.environment(now, thermalLevel, batteryTenths, powerManager.isPowerSaveMode)
         boostInference=thermalPolicy.boostAllowed
+        highThroughput=thermalPolicy.highThroughput
         analysisIntervalMs = thermalPolicy.interval(now)
         val reason = when {
             !powerManager.isInteractive -> "Screen off • Camera paused"
@@ -557,7 +573,10 @@ class YvoraService : LifecycleService() {
         sampleX = Float.NaN
         sampleY = Float.NaN
         sampleXs.fill(Float.NaN);sampleYs.fill(Float.NaN);cancelRangeCapture();clearFuzzyTraces()
+        if(!stopped)cameraExecutor.execute { framePrep.clear();framePacer.reset();pipelineStats=PipelineStats() }
         resultRate = 0f
+        handResultRate=0f
+        rateHandFrames=0
         frameAgeMs = -1L
         rateWindowStart = -1L
         rateWindowCount = 0
@@ -568,6 +587,9 @@ class YvoraService : LifecycleService() {
         val builder = ImageAnalysis.Builder()
             .setTargetResolution(cameraDetail.requestedSize(lowRamDevice))
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+        // Ultra uses CameraX's converted RGBA path; retry with YUV on bind failure.
+        if(limitRate && responsiveMode && performanceProfile==PerformanceProfile.ULTRA)
+            builder.setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
         captureRateLabel = "Auto"
         if (limitRate) {
             try {
@@ -577,7 +599,8 @@ class YvoraService : LifecycleService() {
                     Camera2CameraInfo.from(it).getCameraCharacteristic(
                         CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
                 }
-                val eligible=ranges?.filter { it.lower >= 8 && it.upper in 12..20 }
+                val cap=if(responsiveMode)performanceProfile.cameraCap else 20
+                val eligible=ranges?.filter { it.lower >= 8 && it.upper in 12..cap }
                 val range=if(responsiveMode) eligible?.maxWithOrNull(compareBy<android.util.Range<Int>> { it.upper }.thenBy { it.lower })
                     else eligible?.minWithOrNull(compareBy<android.util.Range<Int>> { it.upper }.thenByDescending { it.lower })
                 if (range != null) {
@@ -611,7 +634,7 @@ class YvoraService : LifecycleService() {
                 try {
                     provider.bindToLifecycle(this, selector, imageAnalysis)
                 } catch (e: Exception) {
-                    if (captureRateLabel == "Auto") throw e
+                    if (captureRateLabel == "Auto" && !(responsiveMode && performanceProfile==PerformanceProfile.ULTRA)) throw e
                     Log.w(TAG, "Retrying without camera FPS override", e)
                     imageAnalysis.clearAnalyzer()
                     provider.unbind(imageAnalysis)
@@ -638,39 +661,45 @@ class YvoraService : LifecycleService() {
         val frameTime = SystemClock.uptimeMillis()
         val detector = handLandmarker
         // Drop before doing expensive conversion. Only one UI result can be pending.
-        if (stopped || !cameraRunning || epoch != cameraEpoch || detector == null || resultPending.get() || !framePacer.canStart(frameTime, analysisIntervalMs,boostInference)) {
+        if (stopped || !cameraRunning || epoch != cameraEpoch || detector == null || resultPending.get() || !(if(highThroughput)framePacer.canStartFast(frameTime,analysisIntervalMs) else framePacer.canStart(frameTime, analysisIntervalMs,boostInference))) {
             imageProxy.close()
             return
         }
-        framePacer.started(frameTime)
+        framePacer.started(frameTime,highThroughput)
+        val begin=SystemClock.elapsedRealtimeNanos()
         var proxyClosed = false
         try {
-            val rotation = imageProxy.imageInfo.rotationDegrees
-            val bitmap = imageProxy.toBitmap()
+            val oriented=framePrep.prepare(imageProxy)
             imageProxy.close()
-            proxyClosed = true
-            val matrix = Matrix().apply {
-                postRotate(rotation.toFloat())
-                postScale(-1f, 1f)
+            proxyClosed=true
+            val width=oriented.width
+            val height=oriented.height
+            val mpImage=try{BitmapImageBuilder(oriented).build()}catch(e:Exception){oriented.recycle();throw e}
+            val timestamp=maxOf(frameTime,lastFrameTimestamp+1L)
+            lastFrameTimestamp=timestamp
+            val prepared=SystemClock.elapsedRealtimeNanos()
+            var mpClosed=false
+            val result=try{
+                detector.detectForVideo(mpImage,timestamp).also{gpuFailures=0}
+            }catch(e:Exception){
+                if(activeDelegate==Delegate.GPU && ++gpuFailures>=2 && !stopped && epoch==cameraEpoch){
+                    mpImage.close();mpClosed=true
+                    fallbackToCpu(epoch)
+                    return
+                }
+                throw e
+            }finally{
+                // GPU fallback closes this image before destroying the detector; avoid double close.
+                if(!mpClosed)mpImage.close()
             }
-            val oriented = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-            if (oriented !== bitmap) bitmap.recycle()
-            val width = oriented.width
-            val height = oriented.height
-            val mpImage = BitmapImageBuilder(oriented).build()
-            val timestamp = maxOf(frameTime, lastFrameTimestamp + 1L)
-            lastFrameTimestamp = timestamp
-            val result = try {
-                detector.detectForVideo(mpImage, timestamp)
-            } finally {
-                mpImage.close()
-            }
+            val finished=SystemClock.elapsedRealtimeNanos()
+            pipelineStats=pipelineStats.add((prepared-begin)/1e6,(finished-prepared)/1e6,(finished-begin)/1e6)
             if (!stopped && cameraRunning && epoch == cameraEpoch && resultPending.compareAndSet(false, true)) {
                 val posted = mainHandler.post {
                     try {
                         if (!stopped && cameraRunning && epoch == cameraEpoch) {
                             if (SystemClock.uptimeMillis() - frameTime <= 500L) {
-                                recordTelemetry(frameTime)
+                                recordTelemetry(frameTime,result.landmarks().isNotEmpty())
                                 onHandLandmarkerResult(result, width, height)
                             } else {
                                 DiagnosticCounters.stale()
@@ -957,7 +986,7 @@ class YvoraService : LifecycleService() {
                     FuzzyCore.and(fuzzyTraces[i].quality,identityDegrees[i]))
                 predictionDegrees[i]=prediction.degree
                 cursor.movePointer(prediction.x,prediction.y,screenWidth,screenHeight,
-                    thermalPolicy.warm || (lowRamDevice && (!boostInference || dualHandMode)),boostInference)
+                    thermalPolicy.warm || performanceProfile==PerformanceProfile.ECONOMY || (lowRamDevice && !fastRender && (!boostInference || dualHandMode)),boostInference)
                 cursor.color()
             } else {
                 // Stop display interpolation before calculating any tap/drag anchor.
