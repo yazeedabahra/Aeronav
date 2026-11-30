@@ -6,6 +6,10 @@ import android.util.Size
 internal enum class CameraDetail {
     AUTO, DISTANCE;
 
+    fun performanceSize(lowRam:Boolean,profile:PerformanceProfile,responsive:Boolean,dualHand:Boolean):Size =
+        if(this==AUTO && responsive && (profile==PerformanceProfile.ECONOMY || (profile==PerformanceProfile.ULTRA && !dualHand)))Size(240,320)
+        else requestedSize(lowRam)
+
     fun requestedSize(lowRam: Boolean): Size = when (this) {
         AUTO -> if (lowRam) Size(240, 320) else Size(360, 480)
         DISTANCE -> if (lowRam) Size(360, 480) else Size(480, 640)
@@ -51,6 +55,14 @@ internal object CameraSettings {
         e.apply()
     }
 
+    fun readPerformance(context:Context)=PerformanceProfile.values().firstOrNull{it.name==prefs(context).getString("performance_profile","BALANCED")} ?: PerformanceProfile.BALANCED
+    fun savePerformance(context:Context,p:PerformanceProfile){prefs(context).edit().putString("performance_profile",p.name).apply()}
+    fun readInference(context:Context)=InferencePreference.values().firstOrNull{it.name==prefs(context).getString("inference_preference","AUTO")} ?: InferencePreference.AUTO
+    fun saveInference(context:Context,p:InferencePreference){prefs(context).edit().putString("inference_preference",p.name).apply()}
+
+    fun readCanvasRenderer(context:Context):Boolean=prefs(context).getBoolean("canvas_renderer",true)
+    fun saveCanvasRenderer(context:Context,enabled:Boolean){prefs(context).edit().putBoolean("canvas_renderer",enabled).apply()}
+
     fun readResponsive(context:Context):Boolean=prefs(context).getBoolean("responsive_cursor",true)
     fun saveResponsive(context:Context,enabled:Boolean){prefs(context).edit().putBoolean("responsive_cursor",enabled).apply()}
 
@@ -66,6 +78,50 @@ internal object CameraSettings {
     }
     fun saveDualMode(context:Context,value:DualMode) {
         prefs(context).edit().putString("dual_transform_mode",value.name).putBoolean("zoom_mode",value==DualMode.ZOOM).apply()
+    }
+
+    // New keys retain old swipe templates on upgrade, without modifying the AI allowlist.
+    fun readRegistry(context:Context,slot:Int):Map<RegistryAction,MotionPattern> {
+        val p=prefs(context)
+        return RegistryAction.values().mapNotNull{ action->
+            val raw=p.getString("registry_${slot}_${action.name}",null)
+            val parsed=raw?.let{
+                val parts=it.split(',')
+                if(parts.size!=33)null else {
+                    val duration=parts.first().toLongOrNull()
+                    val values=parts.drop(1).mapNotNull{v->v.toFloatOrNull()}
+                    if(duration==null)null else MotionPattern(values,duration).takeIf{v->v.valid()}
+                }
+            }
+            val legacy=if(raw==null) AiAction.values().firstOrNull{it.name==action.name && it in trajectoryActions}?.let{readMotion(context,slot,it)} else null
+            (parsed ?: legacy)?.let{action to it}
+        }.toMap()
+    }
+    fun saveRegistry(context:Context,slot:Int,action:RegistryAction,pattern:MotionPattern?){
+        require(slot in 0..1)
+        val key="registry_${slot}_${action.name}"
+        val e=prefs(context).edit()
+        // Tombstone prevents resurrection of an older migrated template.
+        if(pattern==null)e.putString(key,"deleted")
+        else if(pattern.valid())e.putString(key,pattern.duration.toString()+","+pattern.values.joinToString(","))
+        else return
+        e.apply()
+    }
+
+    fun readControls(context:Context,slot:Int)=ControlPose.values().mapNotNull{a->
+        PoseSignature.decode(prefs(context).getString("control_${slot}_${a.name}",null))?.let{a to it}
+    }.toMap()
+    fun saveControl(context:Context,slot:Int,action:ControlPose,pose:PoseSignature?){
+        val e=prefs(context).edit();val key="control_${slot}_${action.name}"
+        if(pose==null)e.remove(key)else if(pose.eligible())e.putString(key,pose.encode())else return
+        e.apply()
+    }
+    fun readPairs(context:Context)=pairActions.mapNotNull{a->PairPose.decode(prefs(context).getString("pair_${a.name}",null))?.let{a to it}}.toMap()
+    fun savePair(context:Context,action:RegistryAction,pose:PairPose?){
+        if(action !in pairActions)return
+        val e=prefs(context).edit();val key="pair_${action.name}"
+        if(pose==null)e.remove(key)else if(pose.left.eligible() && pose.right.eligible())e.putString(key,pose.encode())else return
+        e.apply()
     }
 
     fun readMotionSlot(context:Context)=prefs(context).getInt("motion_slot",0).coerceIn(0,1)
