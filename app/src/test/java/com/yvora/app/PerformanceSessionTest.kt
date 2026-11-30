@@ -2,6 +2,13 @@ package com.yvora.app
 import org.junit.Assert.*
 import org.junit.Test
 class PerformanceSessionTest {
+    @Test fun handRateCountsOnlyFramesWithHand(){
+        val s=PerformanceSession(0L,10000L)
+        s.frame(20,100,true);s.frame(20,200,false);s.frame(25,300,true)
+        s.finish(1000)
+        val r=s.snapshot(1000)
+        assertEquals(3,r.frames);assertEquals(2,r.handFrames);assertEquals(2.0,r.handRate!!,.001)
+    }
     @Test fun aggregateAndStop(){
         val s=PerformanceSession(100,1000)
         s.frame(40,200);s.frame(100,300)

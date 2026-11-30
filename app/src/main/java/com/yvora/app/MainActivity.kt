@@ -109,7 +109,7 @@ class MainActivity : LocalizedActivity() {
                     txtEngineState.setTextColor(tint(if (handDetected) R.color.accent_green else R.color.accent))
                     txtStatus.text = "$summary\n${uiStatus(debugInfo)}\n${uiStatus(service.gestureDispatch)}"
                     val rate = service.resultRate
-                    txtResultRate.text = if (rate > 0f) String.format(java.util.Locale.ROOT, "%.1f /s • Hand %.1f /s", rate,service.handResultRate) else "—"
+                    txtResultRate.text = if (rate > 0f) String.format(java.util.Locale.ROOT, "%.1f /s", rate)+" • "+localized("Hand","اليد")+" "+String.format(java.util.Locale.ROOT,"%.1f /s",service.handResultRate) else "—"
                     txtFrameAge.text = if (service.frameAgeMs >= 0) "${service.frameAgeMs} ms" else "—"
                     txtProfile.text = uiStatus(service.powerStatus)+"\n"+service.pipelineLabel+"\n"+if(service.canvasActive) {
                         val fps=service.cursorDrawRate
@@ -259,7 +259,7 @@ class MainActivity : LocalizedActivity() {
             val seconds=snapshot.elapsed/1000
             val peak=snapshot.peakTemp?.let{number(it/10.0)+" °C"} ?: "—"
             localized("Status: $status • ${seconds}s\nDelivered frames: ${snapshot.frames}\nMean frame age: ${number(snapshot.meanAge)} ms\nApprox. P95 age: ${snapshot.p95Age ?: "—"} ms\nMean sampled moving draw rate: ${number(snapshot.meanDraw)} /s (n=${snapshot.drawSamples})\nPeak battery temperature: $peak\nWarm samples: ${snapshot.warmSamples}/${snapshot.samples}\nPaused samples: ${snapshot.pausedSamples}/${snapshot.samples}",
-                "الحالة: $status • $seconds ثانية\nالإطارات المستلمة: ${snapshot.frames}\nمتوسط عمر الإطار: ${number(snapshot.meanAge)} ms\nعمر الإطار P95 تقريبي: ${snapshot.p95Age ?: "—"} ms\nمتوسط عينات معدل الرسم أثناء الحركة: ${number(snapshot.meanDraw)} /ث (عدد العينات ${snapshot.drawSamples})\nأعلى حرارة بطارية: $peak\nعينات الحرارة المرتفعة: ${snapshot.warmSamples}/${snapshot.samples}\nعينات التوقف: ${snapshot.pausedSamples}/${snapshot.samples}")
+                "الحالة: $status • $seconds ثانية\nالإطارات المستلمة: ${snapshot.frames}\nمتوسط عمر الإطار: ${number(snapshot.meanAge)} ms\nعمر الإطار P95 تقريبي: ${snapshot.p95Age ?: "—"} ms\nمتوسط عينات معدل الرسم أثناء الحركة: ${number(snapshot.meanDraw)} /ث (عدد العينات ${snapshot.drawSamples})\nأعلى حرارة بطارية: $peak\nعينات الحرارة المرتفعة: ${snapshot.warmSamples}/${snapshot.samples}\nعينات التوقف: ${snapshot.pausedSamples}/${snapshot.samples}")+localized("\nHand frames: ${snapshot.handFrames}\nHand updates/s over full session: ${number(snapshot.handRate)}","\nإطارات بيد مرصودة: ${snapshot.handFrames}\nتحديثات اليد/ث خلال كامل الجلسة: ${number(snapshot.handRate)}")
         }
         val dialog=androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(localized("Local performance test","اختبار الأداء المحلي"))

@@ -6,6 +6,10 @@ import android.util.Size
 internal enum class CameraDetail {
     AUTO, DISTANCE;
 
+    fun performanceSize(lowRam:Boolean,profile:PerformanceProfile,responsive:Boolean,dualHand:Boolean):Size =
+        if(this==AUTO && responsive && (profile==PerformanceProfile.ECONOMY || (profile==PerformanceProfile.ULTRA && !dualHand)))Size(240,320)
+        else requestedSize(lowRam)
+
     fun requestedSize(lowRam: Boolean): Size = when (this) {
         AUTO -> if (lowRam) Size(240, 320) else Size(360, 480)
         DISTANCE -> if (lowRam) Size(360, 480) else Size(480, 640)

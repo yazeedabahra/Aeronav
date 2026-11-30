@@ -318,7 +318,7 @@ class YvoraService : LifecycleService() {
     private fun recordTelemetry(frameTime: Long,hasHand:Boolean) {
         val now = SystemClock.uptimeMillis()
         frameAgeMs = (now - frameTime).coerceAtLeast(0L)
-        LocalPerformance.frame(frameAgeMs,now)
+        LocalPerformance.frame(frameAgeMs,now,hasHand)
         if (rateWindowStart < 0L) {
             rateWindowStart = now
             rateWindowCount = 0
@@ -585,7 +585,7 @@ class YvoraService : LifecycleService() {
     @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
     private fun buildAnalysis(provider: ProcessCameraProvider, selector: CameraSelector, epoch: Long, limitRate: Boolean): ImageAnalysis {
         val builder = ImageAnalysis.Builder()
-            .setTargetResolution(cameraDetail.requestedSize(lowRamDevice))
+            .setTargetResolution(cameraDetail.performanceSize(lowRamDevice,performanceProfile,responsiveMode,dualHandMode))
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
         // Ultra uses CameraX's converted RGBA path; retry with YUV on bind failure.
         if(limitRate && responsiveMode && performanceProfile==PerformanceProfile.ULTRA)
@@ -660,12 +660,13 @@ class YvoraService : LifecycleService() {
     private fun processFrame(imageProxy: ImageProxy, epoch: Long) {
         val frameTime = SystemClock.uptimeMillis()
         val detector = handLandmarker
+        val fast=highThroughput
         // Drop before doing expensive conversion. Only one UI result can be pending.
-        if (stopped || !cameraRunning || epoch != cameraEpoch || detector == null || resultPending.get() || !(if(highThroughput)framePacer.canStartFast(frameTime,analysisIntervalMs) else framePacer.canStart(frameTime, analysisIntervalMs,boostInference))) {
+        if (stopped || !cameraRunning || epoch != cameraEpoch || detector == null || resultPending.get() || !(if(fast)framePacer.canStartFast(frameTime,analysisIntervalMs) else framePacer.canStart(frameTime, analysisIntervalMs,boostInference))) {
             imageProxy.close()
             return
         }
-        framePacer.started(frameTime,highThroughput)
+        framePacer.started(frameTime,fast)
         val begin=SystemClock.elapsedRealtimeNanos()
         var proxyClosed = false
         try {
@@ -825,7 +826,7 @@ class YvoraService : LifecycleService() {
                 val state=states[i];val cursor=cursors[i]
                 cursor.armed=false;cursor.predictor.reset()
                 if(i==motionSlot && state.handDetected && !identityAmbiguous) {
-                    cursor.movePointer(state.pointerX,state.pointerY,screenWidth,screenHeight,thermalPolicy.warm || lowRamDevice,boostInference);cursor.show()
+                    cursor.movePointer(state.pointerX,state.pointerY,screenWidth,screenHeight,thermalPolicy.warm || performanceProfile==PerformanceProfile.ECONOMY || (lowRamDevice && !fastRender),boostInference);cursor.show()
                 } else cursor.hide()
             }
             if(match!=null && (lastRegistryDispatch<0 || now-lastRegistryDispatch>=500L)) {

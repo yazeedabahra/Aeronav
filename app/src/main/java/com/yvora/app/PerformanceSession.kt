@@ -5,6 +5,7 @@ internal class PerformanceSession(val start:Long,private val maxDuration:Long=1_
     private val ageBins=IntArray(51)
     private var ageSum=0L
     private var frames=0
+    private var handFrames=0
     private var draws=0
     private var drawSum=0.0
     private var samples=0
@@ -14,11 +15,12 @@ internal class PerformanceSession(val start:Long,private val maxDuration:Long=1_
     private var end:Long?=null
     fun expired(now:Long)=now-start>=maxDuration || now<start
     val active get()=end==null
-    fun frame(age:Long,now:Long){
+    fun frame(age:Long,now:Long,hasHand:Boolean=false){
         if(!active)return
         if(expired(now)){finish(now);return}
         val a=age.coerceIn(0L,500L)
         frames++;ageSum+=a;ageBins[(a/10).toInt()]++
+        if(hasHand)handFrames++
     }
     fun sample(now:Long,drawRate:Float,battery:Int?,warmNow:Boolean,pausedNow:Boolean){
         if(!active)return
@@ -38,14 +40,14 @@ internal class PerformanceSession(val start:Long,private val maxDuration:Long=1_
             if(cumulative>=rank){p95=(i*10L+9L).coerceAtMost(500L);break}
         }
         return PerformanceSnapshot(active,elapsed,frames,if(frames>0)ageSum.toDouble()/frames else null,p95,
-            if(draws>0)drawSum/draws else null,draws,maxTemp,samples,warm,paused)
+            if(draws>0)drawSum/draws else null,draws,maxTemp,samples,warm,paused,handFrames,if(elapsed>0)handFrames*1000.0/elapsed else null)
     }
 }
-internal data class PerformanceSnapshot(val active:Boolean,val elapsed:Long,val frames:Int,val meanAge:Double?,val p95Age:Long?,val meanDraw:Double?,val drawSamples:Int,val peakTemp:Int?,val samples:Int,val warmSamples:Int,val pausedSamples:Int)
+internal data class PerformanceSnapshot(val active:Boolean,val elapsed:Long,val frames:Int,val meanAge:Double?,val p95Age:Long?,val meanDraw:Double?,val drawSamples:Int,val peakTemp:Int?,val samples:Int,val warmSamples:Int,val pausedSamples:Int,val handFrames:Int=0,val handRate:Double?=null)
 internal object LocalPerformance {
     private var current:PerformanceSession?=null
     fun start(now:Long){current=PerformanceSession(now)}
-    fun frame(age:Long,now:Long){current?.frame(age,now)}
+    fun frame(age:Long,now:Long,hasHand:Boolean=false){current?.frame(age,now,hasHand)}
     fun sample(now:Long,drawRate:Float,battery:Int?,warm:Boolean,paused:Boolean){current?.sample(now,drawRate,battery,warm,paused)}
     fun stop(now:Long){current?.finish(now)}
     fun snapshot(now:Long):PerformanceSnapshot? {
