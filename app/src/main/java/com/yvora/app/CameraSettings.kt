@@ -55,6 +55,11 @@ internal object CameraSettings {
         e.apply()
     }
 
+    fun readShakeSensitivity(context:Context)=ShakeSensitivity.values().firstOrNull{it.name==prefs(context).getString("shake_sensitivity","NORMAL")} ?: ShakeSensitivity.NORMAL
+    fun saveShakeSensitivity(context:Context,s:ShakeSensitivity){prefs(context).edit().putString("shake_sensitivity",s.name).apply()}
+    fun readShakeReverse(context:Context)=prefs(context).getBoolean("shake_reverse",false)
+    fun saveShakeReverse(context:Context,value:Boolean){prefs(context).edit().putBoolean("shake_reverse",value).apply()}
+
     fun readPerformance(context:Context)=PerformanceProfile.values().firstOrNull{it.name==prefs(context).getString("performance_profile","BALANCED")} ?: PerformanceProfile.BALANCED
     fun savePerformance(context:Context,p:PerformanceProfile){prefs(context).edit().putString("performance_profile",p.name).apply()}
     fun readInference(context:Context)=InferencePreference.values().firstOrNull{it.name==prefs(context).getString("inference_preference","AUTO")} ?: InferencePreference.AUTO

@@ -345,6 +345,7 @@ class YvoraService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        YvoraAccessibilityService.stopShake()
         Log.d(TAG, "onCreate")
 
         cameraExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()

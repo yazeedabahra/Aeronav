@@ -169,6 +169,36 @@ class MainActivity : LocalizedActivity() {
                 }
             }
         }
+        findViewById<Switch>(R.id.switchPhoneShake).apply {
+            isChecked=YvoraAccessibilityService.shakeEnabled()
+            setOnClickListener {
+                if(isChecked){
+                    when{
+                        !YvoraAccessibilityService.isEnabled()->toast(localized("Enable Yvora accessibility first.","فعّل خدمة إمكانية الوصول أولًا."))
+                        YvoraService.instance!=null->toast(localized("Stop the camera engine first.","أوقف محرك الكاميرا أولًا."))
+                        !YvoraAccessibilityService.shakeAvailable()->toast(localized("Motion sensor unavailable.","حساس الحركة غير متاح."))
+                        YvoraAccessibilityService.startShake()->toast(localized("Shake mode active. Leave Yvora and hold still before shaking.","وضع الهز نشط. غادر Yvora وثبّت الهاتف قبل الهز."))
+                        else->toast(localized("Cannot start while another input is active.","لا يمكن التشغيل أثناء وجود تحكم آخر."))
+                    }
+                }else YvoraAccessibilityService.stopShake()
+                isChecked=YvoraAccessibilityService.shakeEnabled()
+                updateShakeStatus()
+            }
+        }
+        findViewById<Switch>(R.id.switchShakeReverse).apply {
+            isChecked=CameraSettings.readShakeReverse(this@MainActivity)
+            setOnCheckedChangeListener{_,checked->CameraSettings.saveShakeReverse(this@MainActivity,checked);YvoraAccessibilityService.configureShake()}
+        }
+        findViewById<android.widget.Spinner>(R.id.spinnerShakeSensitivity).apply {
+            adapter=android.widget.ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,ShakeSensitivity.values().map{it.title()})
+            setSelection(CameraSettings.readShakeSensitivity(this@MainActivity).ordinal)
+            onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
+                override fun onNothingSelected(parent:android.widget.AdapterView<*>?){}
+                override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:android.view.View?,position:Int,id:Long){
+                    CameraSettings.saveShakeSensitivity(this@MainActivity,ShakeSensitivity.values()[position]);YvoraAccessibilityService.configureShake()
+                }
+            }
+        }
         findViewById<Switch>(R.id.switchCanvasRenderer).apply {
             isChecked=CameraSettings.readCanvasRenderer(this@MainActivity)
             setOnCheckedChangeListener { _,enabled->
@@ -569,7 +599,12 @@ class MainActivity : LocalizedActivity() {
             Settings.canDrawOverlays(this)
         else true
 
+    private fun updateShakeStatus(){
+        findViewById<Switch>(R.id.switchPhoneShake).isChecked=YvoraAccessibilityService.shakeEnabled()
+        findViewById<TextView>(R.id.txtShakeStatus).text=if(YvoraAccessibilityService.shakeEnabled())localized("Shake control active (camera off)","التحكم بالهز نشط (الكاميرا متوقفة)") else localized("Shake control off","التحكم بالهز متوقف")
+    }
     private fun updateStatuses() {
+        updateShakeStatus()
         val ov = hasOverlay()
         txtOverlay.text =
             if (ov) localized("Enabled","مفعّل") else localized("Not enabled","غير مفعّل")

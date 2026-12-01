@@ -80,4 +80,9 @@
 <string name="performance_profile">Tracking performance target</string>
 <string name="inference_delegate">Inference processor (restart)</string>
 <string name="performance_help">Ultra is experimental. Keep responsive mode enabled; try one hand and compare CPU/GPU with the local performance test. Heat protection remains active.</string>
+<string name="phone_shake">Phone shake navigation (camera off)</string>
+<string name="shake_off">Shake control off</string>
+<string name="shake_help">Right/left: move to the neighboring horizontal page by swiping in the opposite direction. Up: recent apps. Down: no action. Stop the camera engine and enable Accessibility first. Hold still briefly before each shake. Apps may not support horizontal paging. Stop here or disable Yvora Accessibility.</string>
+<string name="shake_sensitivity">Shake sensitivity</string>
+<string name="shake_reverse">Reverse horizontal direction</string>
 </resources>

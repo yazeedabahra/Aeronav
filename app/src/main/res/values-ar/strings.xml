@@ -80,4 +80,9 @@
 <string name="performance_profile">مستوى أداء التتبع المستهدف</string>
 <string name="inference_delegate">معالج التحليل (أعد التشغيل)</string>
 <string name="performance_help">أقصى أداء تجريبي. أبقِ الاستجابة السريعة مفعّلة، وجرب يدًا واحدة وقارن CPU وGPU باختبار الأداء المحلي. تبقى الحماية الحرارية مفعّلة.</string>
+<string name="phone_shake">التنقل بهز الهاتف (دون كاميرا)</string>
+<string name="shake_off">التحكم بالهز متوقف</string>
+<string name="shake_help">يمين ويسار: الانتقال إلى الصفحة المجاورة بسحب لمسي بالاتجاه المعاكس. فوق: التطبيقات الأخيرة. تحت: دون أمر. أوقف محرك الكاميرا وفعّل إمكانية الوصول أولًا. ثبّت الهاتف قليلًا قبل كل هزّة. بعض التطبيقات لا تدعم الصفحات الأفقية. أوقف الوضع هنا أو عطّل خدمة إمكانية الوصول.</string>
+<string name="shake_sensitivity">حساسية الهز</string>
+<string name="shake_reverse">عكس الاتجاه الأفقي</string>
 </resources>

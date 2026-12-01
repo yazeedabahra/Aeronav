@@ -6,6 +6,12 @@
 <Button android:id="@+id/btnLanguage" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="العربية / English" android:textAllCaps="false" android:layout_marginTop="8dp" />
 <Button android:id="@+id/btnTutorial" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/tutorial_open" android:textAllCaps="false" android:layout_marginTop="8dp" />
 <Button android:id="@+id/btnPerformanceSession" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/performance_session" android:textAllCaps="false" android:layout_marginTop="8dp"/>
+<Switch android:id="@+id/switchPhoneShake" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/phone_shake" android:textColor="@color/text_primary" android:layout_marginTop="12dp"/>
+<TextView android:id="@+id/txtShakeStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/shake_off" android:textColor="@color/text_secondary"/>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/shake_help" android:textColor="@color/text_secondary" android:textSize="13sp"/>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/shake_sensitivity" android:textColor="@color/text_primary"/>
+<Spinner android:id="@+id/spinnerShakeSensitivity" android:layout_width="match_parent" android:layout_height="wrap_content"/>
+<Switch android:id="@+id/switchShakeReverse" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/shake_reverse" android:textColor="@color/text_primary"/>
 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/performance_profile" android:textColor="@color/text_primary" android:layout_marginTop="12dp"/>
 <Spinner android:id="@+id/spinnerPerformance" android:layout_width="match_parent" android:layout_height="wrap_content"/>
 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/inference_delegate" android:textColor="@color/text_primary" android:layout_marginTop="8dp"/>
