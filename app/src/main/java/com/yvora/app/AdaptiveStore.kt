@@ -5,9 +5,10 @@ import android.util.AtomicFile
 import java.io.File
 
 // Main-thread only; V1 binary data remains separate and untouched.
-internal class AdaptiveStore(context: Context) {
-    private val data = AtomicFile(File(context.noBackupFilesDir,"neural-samples-v2.csv"))
-    private val model = AtomicFile(File(context.noBackupFilesDir,"neural-adaptive-v2.txt"))
+internal class AdaptiveStore(context: Context, version: Int = 3) {
+    init { require(version in 2..3) }
+    private val data = AtomicFile(File(context.noBackupFilesDir,"neural-samples-v$version.csv"))
+    private val model = AtomicFile(File(context.noBackupFilesDir,"neural-adaptive-v$version.txt"))
     private val header = "speed,right_alignment,displacement,openness,label,split"
     private fun read(file: AtomicFile): String? = try {
         file.openRead().bufferedReader().use { it.readText() }
