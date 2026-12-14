@@ -27,6 +27,28 @@ internal class AdaptiveModel private constructor(private val p: DoubleArray) {
         return h to DoubleArray(3) { q[it]/sum }
     }
     fun predict(x: List<Double>) = forward(x).second
+    // Caller owns the workspace; never share it across concurrent inference calls.
+    // No per-call arrays, lists or boxed feature values on this inference path.
+    fun predictInto(x: DoubleArray, hidden: DoubleArray, scores: DoubleArray) {
+        require(x.size == 4 && hidden.size == 8 && scores.size == 3)
+        for (v in x) require(v.isFinite() && v in 0.0..1.0)
+        for (j in 0..7) {
+            var sum = 0.0
+            for (i in 0..3) sum += p[j*4+i]*x[i]
+            hidden[j] = tanh(p[32+j]+sum)
+        }
+        var max = Double.NEGATIVE_INFINITY
+        for (k in 0..2) {
+            var sum = 0.0
+            for (j in 0..7) sum += p[40+k*8+j]*hidden[j]
+            scores[k] = p[64+k]+sum
+            if (scores[k] > max) max = scores[k]
+        }
+        var total = 0.0
+        for (k in 0..2) { scores[k] = exp(scores[k]-max); total += scores[k] }
+        for (k in 0..2) scores[k] /= total
+    }
+
     private fun step(s: AdaptiveExample) {
         val (h,q)=forward(s.x); q[s.label]-=1.0
         val dh=DoubleArray(8) { j -> (1-h[j]*h[j])*(0..2).sumOf { k -> p[40+k*8+j]*q[k] } }
