@@ -21,7 +21,7 @@ class NeuralShadowTest {
         window(3000,0,null)
         shadow.observe(NeuralFrame(4000,.5,.5,.8),null,4000)
         shadow.observe(null,null,4100)
-        assertEquals(ShadowSnapshot(3,2,1,0,1,12L,12L,1,1),shadow.snapshot())
+        assertEquals(ShadowSnapshot(3,2,1,0,1,12L,12L,1,1,rehearsalPage=4),shadow.snapshot())
     }
     @Test fun lowConfidenceAbstains() {
         val flat=AdaptiveModel.decode("YVORA_ADAPTIVE_V2\n"+List(67){"0"}.joinToString(" "))
