@@ -238,7 +238,7 @@ class MainActivity : LocalizedActivity() {
             }
             neuralRecording = true
             neuralValidation = validation
-            button.text = localized("Finish capture (3s max)","إنهاء التسجيل (3 ثوانٍ)")
+            button.text = localized("Move after 0.5s; finish within 5s","تحرّك بعد نصف ثانية؛ أنهِ خلال 5 ثوانٍ")
         }
         fun train() {
             if (YvoraService.instance != null) {
@@ -305,15 +305,17 @@ class MainActivity : LocalizedActivity() {
             val choices = arrayOf(localized("Record training example","تسجيل عينة تدريب"),
                 localized("Record separate validation example","تسجيل عينة تحقق منفصلة"),
                 localized("Train locally (engine stopped)","تدريب محلي (المحرك متوقف)"),
-                localized("Share V2 CSV","مشاركة CSV الإصدار الثاني"),
-                localized("Delete V2 samples and model","حذف عينات ونموذج الإصدار الثاني"),
+                localized("Share V3 CSV","مشاركة CSV الإصدار الثالث"),
+                localized("Delete V3 samples and model","حذف عينات ونموذج الإصدار الثالث"),
                 localized("Share legacy V1 CSV","مشاركة CSV الإصدار الأول"),
                 localized("Delete legacy V1 samples","حذف عينات الإصدار الأول"),
                 localized("Start shadow comparison","بدء المقارنة العصبية الصامتة"),
-                localized("View and stop shadow comparison","عرض وإيقاف المقارنة الصامتة"))
+                localized("View and stop shadow comparison","عرض وإيقاف المقارنة الصامتة"),
+                localized("Share legacy V2 CSV","مشاركة CSV الإصدار الثاني"),
+                localized("Delete legacy V2 samples and model","حذف عينات ونموذج الإصدار الثاني"))
             androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle(localized("Train:validation by class (other/right/left): $counts. Record validation in separate sessions. Finish capture within 3s.",
-                    "تدريب:تحقق لكل فئة (أخرى/يمين/يسار): $counts. سجّل التحقق بجلسات منفصلة. أنهِ التسجيل خلال 3 ثوانٍ."))
+                .setTitle(localized("Train:validation by class (other/right/left): $counts. Record validation in separate sessions. After starting, wait 0.5s, move during the next 0.6s, then finish within 5s.",
+                    "تدريب:تحقق لكل فئة (أخرى/يمين/يسار): $counts. سجّل التحقق بجلسات منفصلة. بعد البدء انتظر نصف ثانية، تحرّك خلال 0.6 ثانية التالية، وأنهِ خلال 5 ثوانٍ."))
                 .setItems(choices) { _, choice ->
                     when (choice) {
                         0,1 -> androidx.appcompat.app.AlertDialog.Builder(this)
@@ -338,19 +340,20 @@ class MainActivity : LocalizedActivity() {
                             else {
                                 val counts = listOf(report.compared,report.agreed,report.disagreed,report.abstained,report.skipped).joinToString(" / ")
                                 val times = listOf(report.meanMicros,report.maxMicros).joinToString(" / ")
+                                val fusion = listOf(report.fusionCandidates,report.fusionRejected).joinToString(" / ")
                                 androidx.appcompat.app.AlertDialog.Builder(this)
                                     .setTitle(localized("Shadow comparison stopped","تم إيقاف المقارنة الصامتة"))
-                                    .setMessage(localized("Compared / agreed / disagreed / abstained / skipped: $counts\nMean / max prediction time (microseconds): $times\nAgreement is not accuracy.",
-                                        "مقارنة / اتفاق / اختلاف / امتناع / تجاوز: $counts\nمتوسط / أقصى زمن للتنبؤ (ميكروثانية): $times\nالاتفاق ليس دقة فعلية."))
+                                    .setMessage(localized("Compared / agreed / disagreed / abstained / skipped: $counts\nMean / max prediction time (microseconds): $times\nFusion proposed / rejected: $fusion\nAgreement is not accuracy.",
+                                        "مقارنة / اتفاق / اختلاف / امتناع / تجاوز: $counts\nمتوسط / أقصى زمن للتنبؤ (ميكروثانية): $times\nمقترحات الدمج / المرفوضة: $fusion\nالاتفاق ليس دقة فعلية."))
                                     .setPositiveButton(localized("OK","حسناً"),null).show()
                             }
                         }
-                        3,5 -> runCatching { if(choice==3) store.export() else NeuralDataset(this).export() }.onSuccess { share(it) }
+                        3,5,9 -> runCatching { when(choice) { 3 -> store.export(); 9 -> AdaptiveStore(this,2).export(); else -> NeuralDataset(this).export() } }.onSuccess { share(it) }
                             .onFailure { toast(localized("Export failed","تعذّر التصدير")) }
-                        4,6 -> androidx.appcompat.app.AlertDialog.Builder(this)
+                        4,6,10 -> androidx.appcompat.app.AlertDialog.Builder(this)
                             .setMessage(localized("Delete selected data permanently?","حذف البيانات المحددة نهائياً؟"))
                             .setPositiveButton(localized("Delete","حذف")) { _,_ ->
-                                runCatching { if(choice==4) store.clear() else NeuralDataset(this).clear() }
+                                runCatching { when(choice) { 4 -> store.clear(); 10 -> AdaptiveStore(this,2).clear(); else -> NeuralDataset(this).clear() } }
                                     .onFailure { toast(localized("Delete failed","تعذّر الحذف")) }
                             }.setNegativeButton(localized("Cancel","إلغاء"),null).show()
                     }
