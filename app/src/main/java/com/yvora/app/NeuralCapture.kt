@@ -12,7 +12,7 @@ internal data class NeuralSample(val speed: Double, val rightAlignment: Double,
 }
 
 internal class NeuralCapture(val slot: Int, private val label: Int, private val started: Long) {
-    init { require(slot in 0..1 && label in 0..1) }
+    init { require(slot in 0..1 && label in 0..2) }
     private var first: NeuralFrame? = null
     private var last: NeuralFrame? = null
     private var distance = 0.0
