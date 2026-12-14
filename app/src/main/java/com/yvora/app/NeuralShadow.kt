@@ -56,12 +56,9 @@ internal class NeuralShadow(private val model: AdaptiveModel, val slot: Int,
         predictions++; totalNanos += elapsed; maxNanos = maxOf(maxNanos,elapsed)
         budget.record(elapsed)
         if (halted) { skipped++; resetWindow(); return }
-        var best = 0
-        for (i in 1..2) if (q[i] > q[best]) best = i
-        var second = 0.0
-        for (i in 0..2) if (i != best && q[i] > second) second = q[i]
-        if (q[best] < .8 || q[best]-second < .2) abstained++
-        else { compared++; if (best==event) agreed++ else disagreed++ }
+        val predicted = NeuralValidation.classify(q)
+        if (predicted == 3) abstained++
+        else { compared++; if (predicted==event) agreed++ else disagreed++ }
         if (event > 0) {
             val fusion = NeuralFusion.decide(event,eventDegree,minQuality,q)
             if (fusion.candidate != null) fusionCandidates++ else fusionRejected++
