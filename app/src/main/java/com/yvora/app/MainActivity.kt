@@ -207,6 +207,7 @@ class MainActivity : LocalizedActivity() {
         super.onPause()
         neuralWorker?.interrupt()
         neuralWorker = null
+        YvoraService.instance?.stopNeuralShadow()
         YvoraService.instance?.cancelNeuralCapture()
         neuralRecording = false
         findViewById<Button>(R.id.btnNeuralCapture).text = localized("Neural training samples","عينات التدريب العصبي")
@@ -307,7 +308,9 @@ class MainActivity : LocalizedActivity() {
                 localized("Share V2 CSV","مشاركة CSV الإصدار الثاني"),
                 localized("Delete V2 samples and model","حذف عينات ونموذج الإصدار الثاني"),
                 localized("Share legacy V1 CSV","مشاركة CSV الإصدار الأول"),
-                localized("Delete legacy V1 samples","حذف عينات الإصدار الأول"))
+                localized("Delete legacy V1 samples","حذف عينات الإصدار الأول"),
+                localized("Start shadow comparison","بدء المقارنة العصبية الصامتة"),
+                localized("View and stop shadow comparison","عرض وإيقاف المقارنة الصامتة"))
             androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle(localized("Train:validation by class (other/right/left): $counts. Record validation in separate sessions. Finish capture within 3s.",
                     "تدريب:تحقق لكل فئة (أخرى/يمين/يسار): $counts. سجّل التحقق بجلسات منفصلة. أنهِ التسجيل خلال 3 ثوانٍ."))
@@ -319,6 +322,29 @@ class MainActivity : LocalizedActivity() {
                                 startCapture(label,choice==1)
                             }.setNegativeButton(localized("Cancel","إلغاء"),null).show()
                         2 -> train()
+                        7 -> {
+                            val service = YvoraService.instance
+                            val model = runCatching { store.current() }.getOrNull()
+                            if (model == null) toast(localized("Train and save an experimental model first.","درّب واحفظ نموذجاً تجريبياً أولاً."))
+                            else if (service == null || !safeSwitch.isChecked || !service.startNeuralShadow(selectedHand,model))
+                                toast(localized("Requires running engine, normal mode, safe calibration and cool device.","يلزم تشغيل المحرك والوضع العادي والمعايرة الآمنة وحرارة مناسبة."))
+                            else toast(localized("Shadow active; move selected hand. No gestures dispatched.","المراقبة الصامتة نشطة؛ حرّك اليد المحددة. لا تُنفذ أوامر."))
+                        }
+                        8 -> {
+                            val service = YvoraService.instance
+                            val report = service?.neuralShadowSnapshot()
+                            service?.stopNeuralShadow()
+                            if(report==null) toast(localized("No active shadow session.","لا توجد جلسة مراقبة نشطة."))
+                            else {
+                                val counts = listOf(report.compared,report.agreed,report.disagreed,report.abstained,report.skipped).joinToString(" / ")
+                                val times = listOf(report.meanMicros,report.maxMicros).joinToString(" / ")
+                                androidx.appcompat.app.AlertDialog.Builder(this)
+                                    .setTitle(localized("Shadow comparison stopped","تم إيقاف المقارنة الصامتة"))
+                                    .setMessage(localized("Compared / agreed / disagreed / abstained / skipped: $counts\nMean / max prediction time (microseconds): $times\nAgreement is not accuracy.",
+                                        "مقارنة / اتفاق / اختلاف / امتناع / تجاوز: $counts\nمتوسط / أقصى زمن للتنبؤ (ميكروثانية): $times\nالاتفاق ليس دقة فعلية."))
+                                    .setPositiveButton(localized("OK","حسناً"),null).show()
+                            }
+                        }
                         3,5 -> runCatching { if(choice==3) store.export() else NeuralDataset(this).export() }.onSuccess { share(it) }
                             .onFailure { toast(localized("Export failed","تعذّر التصدير")) }
                         4,6 -> androidx.appcompat.app.AlertDialog.Builder(this)
