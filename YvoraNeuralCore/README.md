@@ -1,6 +1,6 @@
 # Yvora Neural Core — experimental
 
-C++17 single-neuron binary classifier, independent of Android and Fuzzy gesture dispatch. No external ML libraries or network calls.
+C++17 binary neuron and experimental dense multiclass neural network, independent of Android and Fuzzy gesture dispatch. No external ML libraries or network calls.
 
 ## Build and test
 ```sh
@@ -23,3 +23,9 @@ build-neural/neuron_trainer predict model-v1.txt 0.8 0.95 0.6 0.8
 The trainer uses 500 epochs, seeded shuffle, SGD learning rate 0.1, and a fixed 0.5 decision threshold. It reports training BCE, test confusion matrix, accuracy, precision, recall and false-positive rate. The versioned text model contains four weights and one bias; it is reloaded and checked before saving to a new path. Prediction output is a sigmoid score, not a calibrated probability. The CLI does not approve a model or inject any gestures.
 
 Synthetic tests are reproducible but not real-world validation. Android APK build and device capture are separate work. Next: physical-device data, independent validation and a read-only shadow-mode runtime bridge with performance measurements before considering dispatch. Do not commit personal datasets or trained user weights to GitHub.
+
+## Phase 4: experimental multilayer network
+
+`Network.h` implements four normalized inputs, a configurable dense tanh hidden layer (2–32 neurons), and softmax output (2–8 classes). The default topology is 4–8–3 (67 trainable parameters). Xavier initialization, stable log-sum-exp cross-entropy, and SGD backpropagation update both layers. `Network::save` and `Network::load` support a distinct, bounded `YVORA_MLP_V1` stream format with round-trip checks in the test.
+
+`network_test` trains the default topology on a three-class XOR-like synthetic task and tests perturbed examples, probability normalization, serialization and invalid input/model rejection. These synthetic class IDs have no gesture meanings. The Android capture and existing CSV trainer are still binary; a versioned multiclass label schema, real independently recorded data, a multiclass trainer, and an Android inference bridge are required before this network can recognize actual gesture classes. Do not load it into gesture dispatch. No phone speed, thermal or accuracy claim is supported by this test.
