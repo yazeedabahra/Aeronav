@@ -1,0 +1,56 @@
+package com.yvora.app
+
+internal const val NEURAL_WINDOW_MS = 600L
+
+// Explicitly labeled window, using the same aggregation and stopping rule as shadow.
+internal class MatchedNeuralCapture(val slot: Int, private val label: Int, private val started: Long) {
+    private var active: NeuralCapture? = null
+    private var firstTime = 0L
+    private var failed = false
+    private var ready: NeuralSample? = null
+    fun expired(now: Long) = now - started > 5000L
+    fun observe(frame: NeuralFrame?, now: Long) {
+        if (failed || ready != null) return
+        if (expired(now)) { failed = true; return }
+        if (now - started < 500L) return
+        if (frame == null || now - frame.timeMs !in 0..250 || frame.timeMs < started + 500L) {
+            if (active != null) failed = true
+            return
+        }
+        if (active == null) {
+            firstTime = frame.timeMs
+            active = NeuralCapture(slot, label, firstTime)
+        }
+        val window = active ?: return
+        window.observe(frame)
+        if (window.invalid) { failed = true; return }
+        if (frame.timeMs - firstTime >= NEURAL_WINDOW_MS) {
+            ready = window.finish(now)
+            if (ready == null) failed = true
+        }
+    }
+    fun finish(now: Long): NeuralSample? = if (failed || expired(now)) null else ready
+}
+
+internal enum class FusionReason { MATCH, NO_EVENT, INVALID, LOW_QUALITY, LOW_FUZZY, LOW_NEURAL, CONFLICT }
+internal data class FusionDecision(val candidate: Int?, val degree: Double, val reason: FusionReason)
+
+// Advisory policy only. A neural score can never introduce an action absent from Fuzzy.
+internal object NeuralFusion {
+    fun decide(event: Int, fuzzy: Double, quality: Double, scores: DoubleArray): FusionDecision {
+        fun reject(reason: FusionReason) = FusionDecision(null, 0.0, reason)
+        if (event !in 0..2 || !fuzzy.isFinite() || fuzzy !in 0.0..1.0 ||
+            !quality.isFinite() || quality !in 0.0..1.0 ||
+            scores.size != 3 || scores.any { !it.isFinite() || it !in 0.0..1.0 } ||
+            kotlin.math.abs(scores.sum() - 1.0) > 1e-6) return reject(FusionReason.INVALID)
+        if (event == 0) return reject(FusionReason.NO_EVENT)
+        if (quality < .6) return reject(FusionReason.LOW_QUALITY)
+        if (fuzzy < .6) return reject(FusionReason.LOW_FUZZY)
+        val best = scores.indices.maxByOrNull { scores[it] }!!
+        val second = scores.indices.filter { it != best }.maxOf { scores[it] }
+        if (scores[best] < .8 || scores[best] - second < .2) return reject(FusionReason.LOW_NEURAL)
+        if (best != event) return reject(FusionReason.CONFLICT)
+        // Conservative min t-norm; heuristic score, not a calibrated probability.
+        return FusionDecision(event, minOf(fuzzy, quality, scores[best]), FusionReason.MATCH)
+    }
+}
