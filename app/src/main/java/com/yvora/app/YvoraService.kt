@@ -163,6 +163,22 @@ class YvoraService : LifecycleService() {
     private var motionSlot=0
     private var motionTemplates:Map<AiAction,MotionPattern> = emptyMap()
     private val motionClutch=MotionClutch()
+    private var neuralCapture: NeuralCapture? = null
+    internal fun startNeuralCapture(slot: Int, label: Int): Boolean {
+        if (!cameraRunning || !calibrationMode || slot !in 0..1 || label !in 0..1 ||
+            YvoraAccessibilityService.aiActive() || YvoraAccessibilityService.zoomBusy()) return false
+        cancelMotionTraining()
+        cancelPoseTraining()
+        neuralCapture = NeuralCapture(slot, label, SystemClock.uptimeMillis())
+        return true
+    }
+    internal fun cancelNeuralCapture() { neuralCapture = null }
+    internal fun finishNeuralCapture(): NeuralSample? {
+        val active = neuralCapture ?: return null
+        neuralCapture = null
+        return if (cameraRunning && calibrationMode && !YvoraAccessibilityService.aiActive())
+            active.finish(SystemClock.uptimeMillis()) else null
+    }
     private var motionTraining:MotionTraining?=null
     internal fun startMotionTraining(slot:Int,action:AiAction):Boolean {
         if(!cameraRunning || !calibrationMode || slot !in 0..1 || action !in trajectoryActions || YvoraAccessibilityService.aiActive() || YvoraAccessibilityService.zoomBusy()) return false
@@ -225,7 +241,7 @@ class YvoraService : LifecycleService() {
     }
     internal fun fuzzyThermal():Float=thermalPolicy.fuzzyHeat
     internal fun fuzzyInterval():Long=analysisIntervalMs
-    private fun clearFuzzyTraces() { cancelPoseTraining();cancelMotionTraining();motionClutch.reset();lastFuzzyAt=-1L;fuzzyTraces=Array(2){FuzzyHandTrace()};identity.reset();identityDegrees.fill(0f);predictionDegrees.fill(0f);identityAmbiguous=false;conflictStatus="None" }
+    private fun clearFuzzyTraces() { cancelNeuralCapture();cancelPoseTraining();cancelMotionTraining();motionClutch.reset();lastFuzzyAt=-1L;fuzzyTraces=Array(2){FuzzyHandTrace()};identity.reset();identityDegrees.fill(0f);predictionDegrees.fill(0f);identityAmbiguous=false;conflictStatus="None" }
     private val trackingWatchdog=object:Runnable {
         override fun run() {
             if(stopped) return
@@ -270,6 +286,7 @@ class YvoraService : LifecycleService() {
     internal fun setCalibrationMode(enabled: Boolean) {
         if (calibrationMode == enabled) return
         calibrationMode = enabled
+        cancelNeuralCapture()
         cancelMotionTraining()
         cancelPoseTraining()
         cancelRangeCapture()
@@ -678,6 +695,32 @@ class YvoraService : LifecycleService() {
         val identification=identity.update(observations,now)
         val assignment=identification.indices
         identityDegrees=identification.degrees;identityAmbiguous=identification.ambiguous
+        neuralCapture?.let { capture ->
+            if (!calibrationMode || capture.expired(now) || YvoraAccessibilityService.aiActive() ||
+                YvoraAccessibilityService.zoomBusy()) cancelNeuralCapture()
+            else {
+                val index = assignment[capture.slot]
+                val points = result.landmarks().getOrNull(index)
+                if (identityAmbiguous || points == null || points.size != 21 || width <= 0 || height <= 0 ||
+                    identityDegrees[capture.slot] < .6f || points.any { !it.x().isFinite() || !it.y().isFinite() }) {
+                    capture.observe(null)
+                } else {
+                    val aspect = height.toDouble() / width
+                    val centerX = (points[0].x()+points[5].x()+points[9].x()+points[13].x()+points[17].x()) / 5.0
+                    val centerY = (points[0].y()+points[5].y()+points[9].y()+points[13].y()+points[17].y()) / 5.0 * aspect
+                    fun distance(a: Int,b: Int) = kotlin.math.hypot(
+                        (points[a].x()-points[b].x()).toDouble(),
+                        (points[a].y()-points[b].y()).toDouble()*aspect)
+                    val scale = distance(0,9)
+                    if (scale < .005) capture.observe(null)
+                    else {
+                        val tips = intArrayOf(4,8,12,16,20)
+                        val open = tips.sumOf { (distance(0,it)/scale/2.0).coerceIn(0.0,1.0) } / 5
+                        capture.observe(NeuralFrame(result.timestampMs(),centerX,centerY,open))
+                    }
+                }
+            }
+        }
         predictionDegrees.fill(0f);conflictStatus="None"
         val states=cursors.mapIndexed { slot,cursor ->
             cursor.recognizer.setResponsivePointer(boostInference)
