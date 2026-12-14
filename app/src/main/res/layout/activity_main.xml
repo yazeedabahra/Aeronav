@@ -30,6 +30,7 @@
 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_26" android:textSize="13sp" android:textColor="@color/text_secondary" android:layout_marginTop="8dp" />
 <Switch android:id="@+id/switchSafeCalibration" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/ui_27" android:textColor="@color/text_primary" />
 <Switch android:id="@+id/switchLinkedRanges" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_28" android:textColor="@color/text_primary" android:minHeight="48dp" />
+<Button android:id="@+id/btnNeuralCapture" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAllCaps="false" />
 <Spinner android:id="@+id/spinnerCalibrationHand" android:layout_width="match_parent" android:layout_height="48dp" android:contentDescription="@string/ui_29" />
 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_30" android:textColor="@color/text_secondary" android:textSize="13sp" />
 <com.yvora.app.CalibrationView android:id="@+id/calibrationView" android:layout_width="match_parent" android:layout_height="180dp" android:contentDescription="@string/ui_31" />
