@@ -341,10 +341,12 @@ class MainActivity : LocalizedActivity() {
                                 val counts = listOf(report.compared,report.agreed,report.disagreed,report.abstained,report.skipped).joinToString(" / ")
                                 val times = listOf(report.meanMicros,report.maxMicros).joinToString(" / ")
                                 val fusion = listOf(report.fusionCandidates,report.fusionRejected).joinToString(" / ")
+                                val budget = report.budgetExceeded
+                                val halted = if (report.budgetHalted) localized("paused; restart required","متوقف؛ يلزم إعادة البدء") else localized("active","نشط")
                                 androidx.appcompat.app.AlertDialog.Builder(this)
                                     .setTitle(localized("Shadow comparison stopped","تم إيقاف المقارنة الصامتة"))
-                                    .setMessage(localized("Compared / agreed / disagreed / abstained / skipped: $counts\nMean / max prediction time (microseconds): $times\nFusion proposed / rejected: $fusion\nAgreement is not accuracy.",
-                                        "مقارنة / اتفاق / اختلاف / امتناع / تجاوز: $counts\nمتوسط / أقصى زمن للتنبؤ (ميكروثانية): $times\nمقترحات الدمج / المرفوضة: $fusion\nالاتفاق ليس دقة فعلية."))
+                                    .setMessage(localized("Compared / agreed / disagreed / abstained / skipped: $counts\nMean / max prediction time (microseconds): $times\nFusion proposed / rejected: $fusion\nPrediction budget overruns: $budget ($halted)\nAgreement is not accuracy.",
+                                        "مقارنة / اتفاق / اختلاف / امتناع / تجاوز: $counts\nمتوسط / أقصى زمن للتنبؤ (ميكروثانية): $times\nمقترحات الدمج / المرفوضة: $fusion\nتجاوزات ميزانية التنبؤ: $budget ($halted)\nالاتفاق ليس دقة فعلية."))
                                     .setPositiveButton(localized("OK","حسناً"),null).show()
                             }
                         }
