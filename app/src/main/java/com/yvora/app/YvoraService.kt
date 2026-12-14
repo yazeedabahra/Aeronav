@@ -165,7 +165,7 @@ class YvoraService : LifecycleService() {
     private val motionClutch=MotionClutch()
     private var neuralCapture: NeuralCapture? = null
     internal fun startNeuralCapture(slot: Int, label: Int): Boolean {
-        if (!cameraRunning || !calibrationMode || slot !in 0..1 || label !in 0..1 ||
+        if (!cameraRunning || !calibrationMode || slot !in 0..1 || label !in 0..2 ||
             YvoraAccessibilityService.aiActive() || YvoraAccessibilityService.zoomBusy()) return false
         cancelMotionTraining()
         cancelPoseTraining()
