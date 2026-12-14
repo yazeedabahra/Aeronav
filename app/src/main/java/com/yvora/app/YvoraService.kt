@@ -184,7 +184,7 @@ class YvoraService : LifecycleService() {
         val trial = neuralTrial ?: return lastNeuralTrial
         neuralTrial = null
         lastNeuralTrial = trial.finish(SystemClock.uptimeMillis(),android.os.Process.getElapsedCpuTime(),
-            reason,batteryTenths,trialThermal(),neuralShadow?.snapshot())
+            reason,batteryTenths,trialThermal(),neuralShadow?.snapshot())+"\nandroid_sdk="+Build.VERSION.SDK_INT+"\ndevice="+Build.MODEL+"\nlow_ram="+lowRamDevice
         return lastNeuralTrial
     }
     internal fun startNeuralShadow(slot: Int, model: AdaptiveModel): Boolean {
