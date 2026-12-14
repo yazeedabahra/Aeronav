@@ -3,7 +3,8 @@ package com.yvora.app
 internal data class ShadowSnapshot(val compared: Int, val agreed: Int, val disagreed: Int,
     val abstained: Int, val skipped: Int, val meanMicros: Long, val maxMicros: Long,
     val fusionCandidates: Int = 0, val fusionRejected: Int = 0,
-    val budgetExceeded: Int = 0, val budgetHalted: Boolean = false)
+    val budgetExceeded: Int = 0, val budgetHalted: Boolean = false,
+    val rehearsalPage: Int = 3)
 
 // Read-only, non-overlapping windows. No reference to Android action dispatch.
 internal class NeuralShadow(private val model: AdaptiveModel, val slot: Int,
@@ -11,6 +12,7 @@ internal class NeuralShadow(private val model: AdaptiveModel, val slot: Int,
     init { require(slot in 0..1) }
     private val workspace = NeuralWorkspace()
     private val budget = NeuralBudget()
+    private val rehearsal = NeuralRehearsal()
     val halted: Boolean get() = budget.halted
     private var capture: NeuralCapture? = null
     private var start = 0L
@@ -61,10 +63,13 @@ internal class NeuralShadow(private val model: AdaptiveModel, val slot: Int,
         else { compared++; if (predicted==event) agreed++ else disagreed++ }
         if (event > 0) {
             val fusion = NeuralFusion.decide(event,eventDegree,minQuality,q)
-            if (fusion.candidate != null) fusionCandidates++ else fusionRejected++
+            if (fusion.candidate != null) {
+                fusionCandidates++
+                rehearsal.observe(fusion)
+            } else fusionRejected++
         }
         resetWindow()
     }
     fun snapshot() = ShadowSnapshot(compared,agreed,disagreed,abstained,skipped,
-        if(predictions==0) 0 else totalNanos/predictions/1000,maxNanos/1000,fusionCandidates,fusionRejected,budget.exceeded,budget.halted)
+        if(predictions==0) 0 else totalNanos/predictions/1000,maxNanos/1000,fusionCandidates,fusionRejected,budget.exceeded,budget.halted,rehearsal.page)
 }
