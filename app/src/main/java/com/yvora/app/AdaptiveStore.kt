@@ -8,6 +8,7 @@ import java.io.File
 internal class AdaptiveStore(context: Context, version: Int = 3) {
     init { require(version in 2..3) }
     private val data = AtomicFile(File(context.noBackupFilesDir,"neural-samples-v$version.csv"))
+    private val test = AtomicFile(File(context.noBackupFilesDir,"neural-test-v$version.csv"))
     private val model = AtomicFile(File(context.noBackupFilesDir,"neural-adaptive-v$version.txt"))
     private val header = "speed,right_alignment,displacement,openness,label,split"
     private fun read(file: AtomicFile): String? = try {
@@ -27,17 +28,36 @@ internal class AdaptiveStore(context: Context, version: Int = 3) {
     fun append(s: NeuralSample, validation: Boolean): Boolean {
         val row=AdaptiveExample(listOf(s.speed,s.rightAlignment,s.displacement,s.openness),s.label,validation)
         val old=examples()
-        if(old.size>=500 || old.any { it.x==row.x }) return false
+        if(testExamples().isNotEmpty() || old.size>=500 || old.any { it.x==row.x }) return false
         write(data,(listOf(header)+(old+row).map { it.row() }).joinToString("\n",postfix="\n"))
         return true
     }
     fun export()=(listOf(header)+examples().map { it.row() }).joinToString("\n",postfix="\n")
     fun current()=read(model)?.let { AdaptiveModel.decode(it) }
     fun promote(result: AdaptiveResult) {
-        require(result.accepted)
+        require(result.accepted && testExamples().isEmpty())
         val encoded=result.candidate.encode()
         AdaptiveModel.decode(encoded)
         write(model,encoded)
     }
-    fun clear() { model.delete(); data.delete() }
+    private val testHeader = "speed,right_alignment,displacement,openness,label"
+    fun testExamples(): List<NeuralTestExample> {
+        val raw=read(test) ?: return emptyList()
+        val lines=raw.lines().filter { it.isNotBlank() }
+        require(lines.firstOrNull()==testHeader && lines.size<=301)
+        return lines.drop(1).map { NeuralTestExample.parse(it) }
+    }
+    fun appendTest(s:NeuralSample):Boolean {
+        require(version==3 && current()!=null) { "Save a model before collecting test data" }
+        val row=NeuralTestExample(listOf(s.speed,s.rightAlignment,s.displacement,s.openness),s.label)
+        val old=testExamples()
+        if(old.size>=300 || old.any { it.x==row.x } || examples().any { it.x==row.x }) return false
+        write(test,(listOf(testHeader)+(old+row).map { it.row() }).joinToString("\n",postfix="\n"))
+        return true
+    }
+    fun evaluateTest():NeuralValidationReport =
+        NeuralValidation.evaluate(requireNotNull(current()),testExamples(),examples())
+    fun exportTest()=(listOf(testHeader)+testExamples().map { it.row() }).joinToString("\n",postfix="\n")
+    fun clearTest() { test.delete() }
+    fun clear() { model.delete(); data.delete(); test.delete() }
 }
