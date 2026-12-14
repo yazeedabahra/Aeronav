@@ -43,6 +43,7 @@ class MainActivity : LocalizedActivity() {
     private lateinit var linkSwitch:Switch
     private lateinit var handPicker:android.widget.Spinner
     private lateinit var autoButton:Button
+    private var neuralRecording = false
     private var capturing=false
     private var lastSampleUpdate = -1000L
     private var lastUiUpdate = -1000L
@@ -137,6 +138,7 @@ class MainActivity : LocalizedActivity() {
         bindViews()
         setupButtons()
         setupCalibration()
+        setupNeuralCapture()
         findViewById<Switch>(R.id.switchResponsiveCursor).apply {
             isChecked=CameraSettings.readResponsive(this@MainActivity)
             setOnCheckedChangeListener { _,enabled->
@@ -201,12 +203,67 @@ class MainActivity : LocalizedActivity() {
 
     override fun onPause() {
         super.onPause()
+        YvoraService.instance?.cancelNeuralCapture()
+        neuralRecording = false
+        findViewById<Button>(R.id.btnNeuralCapture).text = localized("Neural training samples","عينات التدريب العصبي")
         cancelCaptureUi()
         if (safeSwitch.isChecked) {
             // Keep input suppressed until the user explicitly exits safe mode or stops.
             YvoraService.instance?.setCalibrationMode(true)
         }
         YvoraService.statusListener = null
+    }
+
+    private fun setupNeuralCapture() {
+        val button = findViewById<Button>(R.id.btnNeuralCapture)
+        val dataset = NeuralDataset(this)
+        val title = localized("Neural training samples","عينات التدريب العصبي")
+        button.text = title
+        button.setOnClickListener {
+            if (neuralRecording) {
+                neuralRecording = false
+                button.text = title
+                val sample = YvoraService.instance?.finishNeuralCapture()
+                if (sample == null) toast(localized("Capture invalid or expired. Try again.","التسجيل غير صالح أو انتهت مدته. حاول مجدداً."))
+                else androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setMessage(localized("Save these four numeric features and the selected label locally?","حفظ الخصائص الرقمية الأربع وتصنيف الحركة محلياً؟"))
+                    .setPositiveButton(localized("Save","حفظ")) { _,_ ->
+                        runCatching { dataset.append(sample) }.onSuccess { saved ->
+                            toast(if(saved) localized("Sample saved","تم حفظ العينة") else localized("Dataset full (500). Export and clear.","مجموعة البيانات ممتلئة (500). صدّرها وامسحها."))
+                        }.onFailure { toast(localized("Unable to save sample","تعذر حفظ العينة")) }
+                    }.setNegativeButton(localized("Discard","تجاهل"),null).show()
+                return@setOnClickListener
+            }
+            val count = runCatching { dataset.rows().size }.getOrDefault(-1)
+            val choices = arrayOf(localized("Record right swipe (positive)","سجّل سحباً لليمين (إيجابي)"),
+                localized("Record other movement (negative)","سجّل حركة أخرى (سلبي)"),
+                localized("Share CSV","مشاركة CSV"),localized("Delete saved samples","حذف العينات"))
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(localized("Saved samples: $count. Select hand in calibration. Move after starting and finish within 3 seconds using the other hand. No images are saved.","العينات المحفوظة: $count. اختر اليد في المعايرة. تحرّك بعد البدء وأنهِ التسجيل خلال 3 ثوانٍ باليد الأخرى. لا تُحفظ الصور."))
+                .setItems(choices) { _, choice ->
+                    when (choice) {
+                        0,1 -> {
+                            val service = YvoraService.instance
+                            if (service == null || !safeSwitch.isChecked || !service.isCalibrating ||
+                                !service.startNeuralCapture(selectedHand, if(choice==0) 1 else 0)) {
+                                toast(localized("Start engine and enable safe calibration first.","شغّل المحرك وفعّل المعايرة الآمنة أولاً."))
+                            } else {
+                                neuralRecording = true
+                                button.text = localized("Finish capture (3s max)","إنهاء التسجيل (3 ثوانٍ)")
+                            }
+                        }
+                        2 -> runCatching { dataset.export() }.onSuccess { csv ->
+                            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"; putExtra(Intent.EXTRA_TEXT,csv)
+                            }, title))
+                        }.onFailure { toast(localized("Export failed","تعذّر التصدير")) }
+                        3 -> androidx.appcompat.app.AlertDialog.Builder(this)
+                            .setMessage(localized("Delete all saved neural samples?","حذف جميع العينات العصبية المحفوظة؟"))
+                            .setPositiveButton(localized("Delete","حذف")) { _,_ -> dataset.clear() }
+                            .setNegativeButton(localized("Cancel","إلغاء"),null).show()
+                    }
+                }.setNegativeButton(localized("Cancel","إلغاء"),null).show()
+        }
     }
 
     private fun bindViews() {
