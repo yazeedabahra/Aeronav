@@ -39,10 +39,10 @@ internal class NeuralDeviceTrial(val shadow: Boolean, private val startMs: Long,
             "thermal_start="+(startThermal?.toString() ?: "unavailable"),
             "thermal_end="+(endThermal?.toString() ?: "unavailable"),
             "thermal_peak="+(peakThermal?.toString() ?: "unavailable"),
-            "shadow_predictions="+(shadowReport?.let { it.compared+it.abstained }?.toString() ?: "unavailable"),
-            "shadow_mean_prediction_us="+(shadowReport?.meanMicros?.toString() ?: "unavailable"),
-            "shadow_max_prediction_us="+(shadowReport?.maxMicros?.toString() ?: "unavailable"),
-            "shadow_budget_overruns="+(shadowReport?.budgetExceeded?.toString() ?: "unavailable")
+            "shadow_session_compared_or_abstained="+(shadowReport?.let { it.compared+it.abstained }?.toString() ?: "unavailable"),
+            "shadow_session_mean_prediction_us="+(shadowReport?.meanMicros?.toString() ?: "unavailable"),
+            "shadow_session_max_prediction_us="+(shadowReport?.maxMicros?.toString() ?: "unavailable"),
+            "shadow_session_budget_overruns="+(shadowReport?.budgetExceeded?.toString() ?: "unavailable")
         ).joinToString("\n")
     }
 }
