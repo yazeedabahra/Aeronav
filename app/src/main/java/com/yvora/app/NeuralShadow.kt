@@ -2,12 +2,16 @@ package com.yvora.app
 
 internal data class ShadowSnapshot(val compared: Int, val agreed: Int, val disagreed: Int,
     val abstained: Int, val skipped: Int, val meanMicros: Long, val maxMicros: Long,
-    val fusionCandidates: Int = 0, val fusionRejected: Int = 0)
+    val fusionCandidates: Int = 0, val fusionRejected: Int = 0,
+    val budgetExceeded: Int = 0, val budgetHalted: Boolean = false)
 
 // Read-only, non-overlapping windows. No reference to Android action dispatch.
 internal class NeuralShadow(private val model: AdaptiveModel, val slot: Int,
     private val clock: () -> Long = System::nanoTime) {
     init { require(slot in 0..1) }
+    private val workspace = NeuralWorkspace()
+    private val budget = NeuralBudget()
+    val halted: Boolean get() = budget.halted
     private var capture: NeuralCapture? = null
     private var start = 0L
     private var event = 0
@@ -26,6 +30,7 @@ internal class NeuralShadow(private val model: AdaptiveModel, val slot: Int,
     private var predictions = 0
     fun resetWindow() { capture = null; event = 0; conflict = false; eventDegree = 0.0; minQuality = 1.0 }
     fun observe(frame: NeuralFrame?, fuzzyGesture: String?, now: Long, fuzzyDegree: Double = 0.0, quality: Double = 0.0) {
+        if (halted) return
         if (frame == null || now - frame.timeMs !in 0..250) {
             if (capture != null) skipped++
             resetWindow(); return
@@ -45,12 +50,18 @@ internal class NeuralShadow(private val model: AdaptiveModel, val slot: Int,
         val sample = active.finish(now)
         if (sample == null || conflict) { skipped++; resetWindow(); return }
         val t = clock()
-        val q = model.predict(listOf(sample.speed,sample.rightAlignment,sample.displacement,sample.openness))
+        workspace.predict(model,sample)
+        val q = workspace.scores
         val elapsed = (clock()-t).coerceAtLeast(0)
         predictions++; totalNanos += elapsed; maxNanos = maxOf(maxNanos,elapsed)
-        val order = q.indices.sortedByDescending { q[it] }
-        if (q[order[0]] < .8 || q[order[0]]-q[order[1]] < .2) abstained++
-        else { compared++; if (order[0]==event) agreed++ else disagreed++ }
+        budget.record(elapsed)
+        if (halted) { skipped++; resetWindow(); return }
+        var best = 0
+        for (i in 1..2) if (q[i] > q[best]) best = i
+        var second = 0.0
+        for (i in 0..2) if (i != best && q[i] > second) second = q[i]
+        if (q[best] < .8 || q[best]-second < .2) abstained++
+        else { compared++; if (best==event) agreed++ else disagreed++ }
         if (event > 0) {
             val fusion = NeuralFusion.decide(event,eventDegree,minQuality,q)
             if (fusion.candidate != null) fusionCandidates++ else fusionRejected++
@@ -58,5 +69,5 @@ internal class NeuralShadow(private val model: AdaptiveModel, val slot: Int,
         resetWindow()
     }
     fun snapshot() = ShadowSnapshot(compared,agreed,disagreed,abstained,skipped,
-        if(predictions==0) 0 else totalNanos/predictions/1000,maxNanos/1000,fusionCandidates,fusionRejected)
+        if(predictions==0) 0 else totalNanos/predictions/1000,maxNanos/1000,fusionCandidates,fusionRejected,budget.exceeded,budget.halted)
 }
