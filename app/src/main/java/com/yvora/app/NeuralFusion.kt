@@ -46,8 +46,10 @@ internal object NeuralFusion {
         if (event == 0) return reject(FusionReason.NO_EVENT)
         if (quality < .6) return reject(FusionReason.LOW_QUALITY)
         if (fuzzy < .6) return reject(FusionReason.LOW_FUZZY)
-        val best = scores.indices.maxByOrNull { scores[it] }!!
-        val second = scores.indices.filter { it != best }.maxOf { scores[it] }
+        var best = 0
+        for (i in 1..2) if (scores[i] > scores[best]) best = i
+        var second = 0.0
+        for (i in 0..2) if (i != best && scores[i] > second) second = scores[i]
         if (scores[best] < .8 || scores[best] - second < .2) return reject(FusionReason.LOW_NEURAL)
         if (best != event) return reject(FusionReason.CONFLICT)
         // Conservative min t-norm; heuristic score, not a calibrated probability.
