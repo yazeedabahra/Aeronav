@@ -211,6 +211,7 @@ class MainActivity : LocalizedActivity() {
         super.onPause()
         neuralWorker?.interrupt()
         neuralWorker = null
+        YvoraService.instance?.finishNeuralTrial("activity_paused")
         YvoraService.instance?.stopNeuralShadow()
         YvoraService.instance?.cancelNeuralCapture()
         neuralRecording = false
@@ -326,7 +327,9 @@ class MainActivity : LocalizedActivity() {
                 localized("Record independent test window","تسجيل عينة اختبار مستقل"),
                 localized("Evaluate frozen model (engine stopped)","تقييم النموذج المجمّد (المحرك متوقف)"),
                 localized("Share independent test CSV","مشاركة CSV الاختبار المستقل"),
-                localized("Delete independent test set","حذف مجموعة الاختبار المستقل"))
+                localized("Delete independent test set","حذف مجموعة الاختبار المستقل"),
+                localized("Start device performance trial","بدء اختبار أداء الهاتف"),
+                localized("View and share performance report","عرض ومشاركة تقرير الأداء"))
             androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle(localized("Train:validation by class (other/right/left): $counts. Record validation in separate sessions. After starting, wait 0.5s, move during the next 0.6s, then finish within 5s.",
                     "تدريب:تحقق لكل فئة (أخرى/يمين/يسار): $counts. سجّل التحقق بجلسات منفصلة. بعد البدء انتظر نصف ثانية، تحرّك خلال 0.6 ثانية التالية، وأنهِ خلال 5 ثوانٍ."))
@@ -338,6 +341,23 @@ class MainActivity : LocalizedActivity() {
                                 startCapture(label,choice==1,choice==11)
                             }.setNegativeButton(localized("Cancel","إلغاء"),null).show()
                         2 -> train()
+                        15 -> {
+                            val service=YvoraService.instance
+                            if(service==null || !service.startNeuralTrial())
+                                toast(localized("Use normal safe calibration, a cool device, and a ready camera. Stop other trials first.",
+                                    "فعّل المعايرة الآمنة والوضع العادي وانتظر الكاميرا. أوقف الاختبارات الأخرى أولاً."))
+                            else toast(localized("Performance trial started. Keep the scene and settings fixed.",
+                                "بدأ اختبار الأداء. حافظ على المشهد والإعدادات نفسها."))
+                        }
+                        16 -> {
+                            val report=YvoraService.instance?.finishNeuralTrial()
+                            if(report==null) toast(localized("No report available in this engine session.","لا يوجد تقرير في جلسة المحرك الحالية."))
+                            else androidx.appcompat.app.AlertDialog.Builder(this)
+                                .setTitle(localized("Device performance report","تقرير أداء الهاتف"))
+                                .setMessage(report)
+                                .setPositiveButton(localized("Share","مشاركة")) { _,_ -> share(report) }
+                                .setNegativeButton(localized("Close","إغلاق"),null).show()
+                        }
                         12 -> {
                             if(YvoraService.instance!=null) {
                                 toast(localized("Stop the engine first.","أوقف المحرك أولاً."))
