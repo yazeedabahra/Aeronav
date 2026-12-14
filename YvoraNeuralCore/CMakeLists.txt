@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(YvoraNeuralCore LANGUAGES CXX)
+add_executable(neuron_test tests/NeuronTest.cpp)
+target_compile_features(neuron_test PRIVATE cxx_std_17)
+enable_testing()
+add_test(NAME neuron_test COMMAND neuron_test)
