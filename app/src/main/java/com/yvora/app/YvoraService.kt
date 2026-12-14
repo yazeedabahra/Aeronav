@@ -163,7 +163,7 @@ class YvoraService : LifecycleService() {
     private var motionSlot=0
     private var motionTemplates:Map<AiAction,MotionPattern> = emptyMap()
     private val motionClutch=MotionClutch()
-    private var neuralCapture: NeuralCapture? = null
+    private var neuralCapture: MatchedNeuralCapture? = null
     private var neuralShadow: NeuralShadow? = null
     internal fun startNeuralShadow(slot: Int, model: AdaptiveModel): Boolean {
         if (!cameraRunning || !calibrationMode || slot !in 0..1 || dualMode != DualMode.NORMAL ||
@@ -183,7 +183,7 @@ class YvoraService : LifecycleService() {
         stopNeuralShadow()
         cancelMotionTraining()
         cancelPoseTraining()
-        neuralCapture = NeuralCapture(slot, label, SystemClock.uptimeMillis())
+        neuralCapture = MatchedNeuralCapture(slot, label, SystemClock.uptimeMillis())
         return true
     }
     internal fun cancelNeuralCapture() { neuralCapture = null }
@@ -729,7 +729,7 @@ class YvoraService : LifecycleService() {
         neuralCapture?.let { capture ->
             if (!calibrationMode || capture.expired(now) || YvoraAccessibilityService.aiActive() ||
                 YvoraAccessibilityService.zoomBusy()) cancelNeuralCapture()
-            else capture.observe(neuralFrame(capture.slot))
+            else capture.observe(neuralFrame(capture.slot),now)
         }
         predictionDegrees.fill(0f);conflictStatus="None"
         val states=cursors.mapIndexed { slot,cursor ->
@@ -749,7 +749,9 @@ class YvoraService : LifecycleService() {
                 val frame = if (state.handDetected && !state.isTapPinching &&
                     state.pinchAction == PinchAction.NONE && !state.triggeredTap) neuralFrame(shadow.slot) else null
                 // Experimental observation must never interfere with the existing recognizer.
-                runCatching { shadow.observe(frame,state.triggeredGesture,now) }
+                val trace = fuzzyTraces[shadow.slot]
+                runCatching { shadow.observe(frame,state.triggeredGesture,now,trace.swipe.toDouble(),
+                    minOf(trace.quality,identityDegrees[shadow.slot]).toDouble()) }
                     .onFailure { stopNeuralShadow() }
             }
         }
