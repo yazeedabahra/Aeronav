@@ -743,7 +743,7 @@ class YvoraService : LifecycleService() {
                 YvoraAccessibilityService.aiActive() || YvoraAccessibilityService.zoomBusy() ||
                 neuralCapture != null || motionTraining != null || poseTraining != null) {
                 stopNeuralShadow()
-            } else {
+            } else if (!shadow.halted) {
                 // Compare recognizer events, not actual touch dispatch or ground-truth labels.
                 val state = states[shadow.slot]
                 val frame = if (state.handDetected && !state.isTapPinching &&
