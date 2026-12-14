@@ -45,6 +45,7 @@ class MainActivity : LocalizedActivity() {
     private lateinit var autoButton:Button
     private var neuralRecording = false
     private var neuralValidation = false
+    private var neuralTest = false
     private var neuralWorker: Thread? = null
     private var capturing=false
     private var lastSampleUpdate = -1000L
@@ -229,7 +230,11 @@ class MainActivity : LocalizedActivity() {
                 type = "text/plain"; putExtra(Intent.EXTRA_TEXT,text)
             }, title))
         }
-        fun startCapture(label: Int, validation: Boolean) {
+        fun startCapture(label: Int, validation: Boolean, test: Boolean = false) {
+            val available = runCatching { if(test) store.current()!=null else store.testExamples().isEmpty() }.getOrDefault(false)
+            if (!available) {
+                toast(localized("Save a model first, or clear independent test data before further training.","احفظ نموذجاً أولاً، أو امسح الاختبار المستقل قبل متابعة التدريب.")); return
+            }
             val service = YvoraService.instance
             if (service == null || !safeSwitch.isChecked || !service.isCalibrating ||
                 !service.startNeuralCapture(selectedHand,label)) {
@@ -238,6 +243,7 @@ class MainActivity : LocalizedActivity() {
             }
             neuralRecording = true
             neuralValidation = validation
+            neuralTest = test
             button.text = localized("Move after 0.5s; finish within 5s","تحرّك بعد نصف ثانية؛ أنهِ خلال 5 ثوانٍ")
         }
         fun train() {
@@ -245,7 +251,7 @@ class MainActivity : LocalizedActivity() {
                 toast(localized("Stop the engine before local training.","أوقف المحرك قبل التدريب المحلي."))
                 return
             }
-            val snapshot = runCatching { store.examples() to store.current() }.getOrElse {
+            val snapshot = runCatching { check(store.testExamples().isEmpty()); store.examples() to store.current() }.getOrElse {
                 toast(localized("Unable to read training data or model.","تعذّر قراءة البيانات أو النموذج."))
                 return
             }
@@ -287,13 +293,14 @@ class MainActivity : LocalizedActivity() {
                 neuralRecording = false
                 button.text = title
                 val validation = neuralValidation
+                val test = neuralTest
                 val sample = YvoraService.instance?.finishNeuralCapture()
                 if (sample == null) toast(localized("Capture invalid or expired. Try again.","التسجيل غير صالح أو انتهت مدته. حاول مجدداً."))
                 else androidx.appcompat.app.AlertDialog.Builder(this)
                     .setMessage(localized("Save four numeric features, class and split locally?","حفظ الخصائص الرقمية الأربع والفئة ومجموعة البيانات محلياً؟"))
                     .setPositiveButton(localized("Save","حفظ")) { _,_ ->
-                        runCatching { store.append(sample,validation) }.onSuccess { saved ->
-                            toast(if(saved) localized("Sample saved","تم حفظ العينة") else localized("Duplicate or dataset full (500).","عينة مكررة أو مجموعة ممتلئة (500)."))
+                        runCatching { if(test) store.appendTest(sample) else store.append(sample,validation) }.onSuccess { saved ->
+                            toast(if(saved) localized("Sample saved","تم حفظ العينة") else localized("Duplicate, frozen dataset or storage limit reached.","عينة مكررة أو مجموعة مجمّدة أو ممتلئة."))
                         }.onFailure { toast(localized("Unable to save sample","تعذر حفظ العينة")) }
                     }.setNegativeButton(localized("Discard","تجاهل"),null).show()
                 return@setOnClickListener
@@ -312,18 +319,50 @@ class MainActivity : LocalizedActivity() {
                 localized("Start shadow comparison","بدء المقارنة العصبية الصامتة"),
                 localized("View and stop shadow comparison","عرض وإيقاف المقارنة الصامتة"),
                 localized("Share legacy V2 CSV","مشاركة CSV الإصدار الثاني"),
-                localized("Delete legacy V2 samples and model","حذف عينات ونموذج الإصدار الثاني"))
+                localized("Delete legacy V2 samples and model","حذف عينات ونموذج الإصدار الثاني"),
+                localized("Record independent test window","تسجيل عينة اختبار مستقل"),
+                localized("Evaluate frozen model (engine stopped)","تقييم النموذج المجمّد (المحرك متوقف)"),
+                localized("Share independent test CSV","مشاركة CSV الاختبار المستقل"),
+                localized("Delete independent test set","حذف مجموعة الاختبار المستقل"))
             androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle(localized("Train:validation by class (other/right/left): $counts. Record validation in separate sessions. After starting, wait 0.5s, move during the next 0.6s, then finish within 5s.",
                     "تدريب:تحقق لكل فئة (أخرى/يمين/يسار): $counts. سجّل التحقق بجلسات منفصلة. بعد البدء انتظر نصف ثانية، تحرّك خلال 0.6 ثانية التالية، وأنهِ خلال 5 ثوانٍ."))
                 .setItems(choices) { _, choice ->
                     when (choice) {
-                        0,1 -> androidx.appcompat.app.AlertDialog.Builder(this)
+                        0,1,11 -> androidx.appcompat.app.AlertDialog.Builder(this)
                             .setTitle(localized("Choose class","اختر الفئة"))
                             .setItems(arrayOf(localized("Other movement","حركة أخرى"),localized("Right swipe","سحب لليمين"),localized("Left swipe","سحب لليسار"))) { _, label ->
-                                startCapture(label,choice==1)
+                                startCapture(label,choice==1,choice==11)
                             }.setNegativeButton(localized("Cancel","إلغاء"),null).show()
                         2 -> train()
+                        12 -> {
+                            if(YvoraService.instance!=null) {
+                                toast(localized("Stop the engine first.","أوقف المحرك أولاً."))
+                            } else runCatching { store.evaluateTest() }.onSuccess { report ->
+                                val matrix=report.matrix.joinToString("\n"){it.joinToString(" | ")}
+                                val accuracy=(100*report.accuracy).toInt()
+                                val recall=report.recall.joinToString(" / "){(100*it).toInt().toString()+"%"}
+                                val falseRate=(100*report.falseSwipeRate).toInt()
+                                val missedRate=(100*report.missedSwipeRate).toInt()
+                                val details=localized("Rows: actual other/right/left. Columns: other/right/left/abstain.",
+                                    "الصفوف: أخرى/يمين/يسار فعلياً. الأعمدة: أخرى/يمين/يسار/امتناع.")
+                                val summary=localized("Windows: "+report.total+" | Accuracy: "+accuracy+"% | Recall: "+recall+
+                                    "\nFalse swipe: "+falseRate+"% | Missed: "+missedRate+"% | Wrong direction: "+report.wrongDirection+
+                                    "\nAbstained: "+report.abstained+"\nClassifier only; no dispatch approval.",
+                                    "العينات: "+report.total+" | الدقة: "+accuracy+"% | الاستدعاء: "+recall+
+                                    "\nسحب خاطئ: "+falseRate+"% | مفقود: "+missedRate+"% | اتجاه خاطئ: "+report.wrongDirection+
+                                    "\nامتناع: "+report.abstained+"\nتقييم المصنّف فقط؛ ليس تصريحاً بالتنفيذ.")
+                                androidx.appcompat.app.AlertDialog.Builder(this).setTitle(localized("Independent evaluation","التقييم المستقل"))
+                                    .setMessage(details+"\n"+matrix+"\n"+summary)
+                                    .setPositiveButton(localized("OK","حسناً"),null).show()
+                            }.onFailure { toast(localized("Need a saved model and 20 separate test windows per class.","يلزم نموذج محفوظ و20 عينة اختبار منفصلة لكل فئة.")) }
+                        }
+                        13 -> runCatching { store.exportTest() }.onSuccess { share(it) }
+                            .onFailure { toast(localized("Export failed","تعذّر التصدير")) }
+                        14 -> androidx.appcompat.app.AlertDialog.Builder(this)
+                            .setMessage(localized("Delete independent tests and unlock training? Collect a fresh test set after retraining.","حذف الاختبار المستقل وإتاحة التدريب؟ سجّل اختباراً جديداً بعد إعادة التدريب."))
+                            .setPositiveButton(localized("Delete","حذف")) { _,_ -> store.clearTest() }
+                            .setNegativeButton(localized("Cancel","إلغاء"),null).show()
                         7 -> {
                             val service = YvoraService.instance
                             val model = runCatching { store.current() }.getOrNull()
