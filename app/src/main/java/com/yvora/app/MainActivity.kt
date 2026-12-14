@@ -111,7 +111,10 @@ class MainActivity : LocalizedActivity() {
                     lastUiUpdate = now
                     txtEngineState.text = if (service.pauseReason != null) localized("Paused","متوقف مؤقتًا") else if (handDetected) localized("Tracking active","التتبع نشط") else localized("Searching","جاري البحث")
                     txtEngineState.setTextColor(tint(if (handDetected) R.color.accent_green else R.color.accent))
-                    txtStatus.text = "$summary\n${uiStatus(debugInfo)}\n${uiStatus(service.gestureDispatch)}"
+                    val rehearsal = service.neuralShadowSnapshot()?.let { shadow ->
+                        "\n"+localized("Virtual page: ","الصفحة الافتراضية: ")+shadow.rehearsalPage+"/5 | "+localized("Proposals: ","المقترحات: ")+shadow.fusionCandidates
+                    } ?: ""
+                    txtStatus.text = "$summary\n${uiStatus(debugInfo)}\n${uiStatus(service.gestureDispatch)}"+rehearsal
                     val rate = service.resultRate
                     txtResultRate.text = if (rate > 0f) String.format(java.util.Locale.ROOT, "%.1f", rate) + " /s" else "—"
                     txtFrameAge.text = if (service.frameAgeMs >= 0) "${service.frameAgeMs} ms" else "—"
@@ -344,6 +347,17 @@ class MainActivity : LocalizedActivity() {
                                 val recall=report.recall.joinToString(" / "){(100*it).toInt().toString()+"%"}
                                 val falseRate=(100*report.falseSwipeRate).toInt()
                                 val missedRate=(100*report.missedSwipeRate).toInt()
+                                val screen=NeuralReleaseGate.assess(report)
+                                val readiness=if(screen.passesClassifierScreen) localized("Classifier screen passed; physical-device approval still required.","اجتاز فحص المصنّف؛ لا يزال اختبار الهاتف مطلوباً.") else localized("Classifier screen blocked: ","فحص المصنّف لم يجتز: ")+screen.issues.joinToString(", "){ issue ->
+                                    when(issue) {
+                                        ReadinessIssue.INVALID_REPORT -> localized("invalid report","تقرير غير صالح")
+                                        ReadinessIssue.INSUFFICIENT_TEST -> localized("need 100 other + 50 per direction","يلزم 100 أخرى و50 لكل اتجاه")
+                                        ReadinessIssue.LOW_RECALL -> localized("recall below 95%","استدعاء أقل من 95%")
+                                        ReadinessIssue.FALSE_SWIPE -> localized("false swipe","سحب خاطئ")
+                                        ReadinessIssue.WRONG_DIRECTION -> localized("wrong direction","اتجاه خاطئ")
+                                        ReadinessIssue.MISSED_SWIPE -> localized("missed swipes above 5%","سحب مفقود فوق 5%")
+                                    }
+                                }
                                 val details=localized("Rows: actual other/right/left. Columns: other/right/left/abstain.",
                                     "الصفوف: أخرى/يمين/يسار فعلياً. الأعمدة: أخرى/يمين/يسار/امتناع.")
                                 val summary=localized("Windows: "+report.total+" | Accuracy: "+accuracy+"% | Recall: "+recall+
@@ -353,7 +367,7 @@ class MainActivity : LocalizedActivity() {
                                     "\nسحب خاطئ: "+falseRate+"% | مفقود: "+missedRate+"% | اتجاه خاطئ: "+report.wrongDirection+
                                     "\nامتناع: "+report.abstained+"\nتقييم المصنّف فقط؛ ليس تصريحاً بالتنفيذ.")
                                 androidx.appcompat.app.AlertDialog.Builder(this).setTitle(localized("Independent evaluation","التقييم المستقل"))
-                                    .setMessage(details+"\n"+matrix+"\n"+summary)
+                                    .setMessage(details+"\n"+matrix+"\n"+summary+"\n"+readiness)
                                     .setPositiveButton(localized("OK","حسناً"),null).show()
                             }.onFailure { toast(localized("Need a saved model and 20 separate test windows per class.","يلزم نموذج محفوظ و20 عينة اختبار منفصلة لكل فئة.")) }
                         }
@@ -381,11 +395,12 @@ class MainActivity : LocalizedActivity() {
                                 val times = listOf(report.meanMicros,report.maxMicros).joinToString(" / ")
                                 val fusion = listOf(report.fusionCandidates,report.fusionRejected).joinToString(" / ")
                                 val budget = report.budgetExceeded
+                                val page = report.rehearsalPage
                                 val halted = if (report.budgetHalted) localized("paused; restart required","متوقف؛ يلزم إعادة البدء") else localized("active","نشط")
                                 androidx.appcompat.app.AlertDialog.Builder(this)
                                     .setTitle(localized("Shadow comparison stopped","تم إيقاف المقارنة الصامتة"))
-                                    .setMessage(localized("Compared / agreed / disagreed / abstained / skipped: $counts\nMean / max prediction time (microseconds): $times\nFusion proposed / rejected: $fusion\nPrediction budget overruns: $budget ($halted)\nAgreement is not accuracy.",
-                                        "مقارنة / اتفاق / اختلاف / امتناع / تجاوز: $counts\nمتوسط / أقصى زمن للتنبؤ (ميكروثانية): $times\nمقترحات الدمج / المرفوضة: $fusion\nتجاوزات ميزانية التنبؤ: $budget ($halted)\nالاتفاق ليس دقة فعلية."))
+                                    .setMessage(localized("Compared / agreed / disagreed / abstained / skipped: $counts\nMean / max prediction time (microseconds): $times\nFusion proposed / rejected: $fusion\nPrediction budget overruns: $budget ($halted)\nVirtual page: $page/5. No real gestures.\nAgreement is not accuracy.",
+                                        "مقارنة / اتفاق / اختلاف / امتناع / تجاوز: $counts\nمتوسط / أقصى زمن للتنبؤ (ميكروثانية): $times\nمقترحات الدمج / المرفوضة: $fusion\nتجاوزات ميزانية التنبؤ: $budget ($halted)\nالصفحة الافتراضية: $page/5. لا أوامر فعلية.\nالاتفاق ليس دقة فعلية."))
                                     .setPositiveButton(localized("OK","حسناً"),null).show()
                             }
                         }
