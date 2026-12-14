@@ -165,21 +165,48 @@ class YvoraService : LifecycleService() {
     private val motionClutch=MotionClutch()
     private var neuralCapture: MatchedNeuralCapture? = null
     private var neuralShadow: NeuralShadow? = null
+    private var neuralTrial: NeuralDeviceTrial? = null
+    private var lastNeuralTrial: String? = null
+    private fun trialThermal(): Int? = if (Build.VERSION.SDK_INT >= 29) thermalLevel else null
+    internal fun startNeuralTrial(): Boolean {
+        if (!cameraRunning || !calibrationMode || dualMode != DualMode.NORMAL ||
+            thermalPolicy.warm || analysisWidth <= 0 || analysisHeight <= 0 ||
+            neuralCapture != null || motionTraining != null || poseTraining != null ||
+            YvoraAccessibilityService.aiActive() || YvoraAccessibilityService.zoomBusy() ||
+            neuralShadow?.halted == true || neuralTrial != null) return false
+        lastNeuralTrial = null
+        neuralTrial = NeuralDeviceTrial(neuralShadow != null, SystemClock.uptimeMillis(),
+            android.os.Process.getElapsedCpuTime(), batteryTenths, trialThermal(),analysisWidth,analysisHeight)
+        return true
+    }
+    internal fun neuralTrialActive() = neuralTrial != null
+    internal fun finishNeuralTrial(reason: String = "user_stop"): String? {
+        val trial = neuralTrial ?: return lastNeuralTrial
+        neuralTrial = null
+        lastNeuralTrial = trial.finish(SystemClock.uptimeMillis(),android.os.Process.getElapsedCpuTime(),
+            reason,batteryTenths,trialThermal(),neuralShadow?.snapshot())
+        return lastNeuralTrial
+    }
     internal fun startNeuralShadow(slot: Int, model: AdaptiveModel): Boolean {
         if (!cameraRunning || !calibrationMode || slot !in 0..1 || dualMode != DualMode.NORMAL ||
             thermalPolicy.warm || YvoraAccessibilityService.aiActive() || YvoraAccessibilityService.zoomBusy()) return false
         cancelNeuralCapture()
         cancelMotionTraining()
         cancelPoseTraining()
+        finishNeuralTrial("shadow_restarted")
         neuralShadow = NeuralShadow(model, slot)
         return true
     }
     internal fun neuralShadowSnapshot(): ShadowSnapshot? = neuralShadow?.snapshot()
-    internal fun stopNeuralShadow() { neuralShadow = null }
+    internal fun stopNeuralShadow() {
+        if (neuralTrial?.shadow == true) finishNeuralTrial("shadow_stopped")
+        neuralShadow = null
+    }
 
     internal fun startNeuralCapture(slot: Int, label: Int): Boolean {
         if (!cameraRunning || !calibrationMode || slot !in 0..1 || label !in 0..2 ||
             YvoraAccessibilityService.aiActive() || YvoraAccessibilityService.zoomBusy()) return false
+        finishNeuralTrial("capture_started")
         stopNeuralShadow()
         cancelMotionTraining()
         cancelPoseTraining()
@@ -255,7 +282,7 @@ class YvoraService : LifecycleService() {
     }
     internal fun fuzzyThermal():Float=thermalPolicy.fuzzyHeat
     internal fun fuzzyInterval():Long=analysisIntervalMs
-    private fun clearFuzzyTraces() { stopNeuralShadow();cancelNeuralCapture();cancelPoseTraining();cancelMotionTraining();motionClutch.reset();lastFuzzyAt=-1L;fuzzyTraces=Array(2){FuzzyHandTrace()};identity.reset();identityDegrees.fill(0f);predictionDegrees.fill(0f);identityAmbiguous=false;conflictStatus="None" }
+    private fun clearFuzzyTraces() { finishNeuralTrial("tracking_reset");stopNeuralShadow();cancelNeuralCapture();cancelPoseTraining();cancelMotionTraining();motionClutch.reset();lastFuzzyAt=-1L;fuzzyTraces=Array(2){FuzzyHandTrace()};identity.reset();identityDegrees.fill(0f);predictionDegrees.fill(0f);identityAmbiguous=false;conflictStatus="None" }
     private val trackingWatchdog=object:Runnable {
         override fun run() {
             if(stopped) return
@@ -299,6 +326,7 @@ class YvoraService : LifecycleService() {
 
     internal fun setCalibrationMode(enabled: Boolean) {
         if (calibrationMode == enabled) return
+        finishNeuralTrial("calibration_changed")
         calibrationMode = enabled
         stopNeuralShadow()
         cancelNeuralCapture()
@@ -319,6 +347,7 @@ class YvoraService : LifecycleService() {
     private fun recordTelemetry(frameTime: Long) {
         val now = SystemClock.uptimeMillis()
         frameAgeMs = (now - frameTime).coerceAtLeast(0L)
+        neuralTrial?.observe(now,frameAgeMs)
         if (rateWindowStart < 0L) {
             rateWindowStart = now
             rateWindowCount = 0
@@ -518,7 +547,9 @@ class YvoraService : LifecycleService() {
         val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         batteryTenths = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
             ?.takeIf { it in 0..1000 }
+        neuralTrial?.environment(batteryTenths,trialThermal())
         thermalPolicy.environment(now, thermalLevel, batteryTenths, powerManager.isPowerSaveMode)
+        if (thermalPolicy.warm) finishNeuralTrial("thermal_guard")
         boostInference=thermalPolicy.boostAllowed
         analysisIntervalMs = thermalPolicy.interval(now)
         val reason = when {
@@ -754,6 +785,12 @@ class YvoraService : LifecycleService() {
                     minOf(trace.quality,identityDegrees[shadow.slot]).toDouble()) }
                     .onFailure { stopNeuralShadow() }
             }
+        }
+        if (neuralTrial != null && (!calibrationMode || dualMode != DualMode.NORMAL ||
+            neuralCapture != null || motionTraining != null || poseTraining != null ||
+            YvoraAccessibilityService.aiActive() || YvoraAccessibilityService.zoomBusy() ||
+            neuralShadow?.halted == true || width != analysisWidth || height != analysisHeight)) {
+            finishNeuralTrial("conditions_changed")
         }
         fun motionSample(slot:Int):ZoomSample? {
             val state=states[slot];val tr=fuzzyTraces[slot]
