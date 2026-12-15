@@ -24,7 +24,7 @@ internal class MatchedNeuralCapture(val slot: Int, private val label: Int, priva
     }
     fun observe(frame: NeuralFrame?, now: Long) {
         if (failed || ready != null) return
-        if (expired(now)) { failed = true; return }
+        if (expired(now)) return
         if (now - started < leadMs) return
         if (frame == null || now - frame.timeMs !in 0..250 || frame.timeMs < started + leadMs) {
             if (active != null) failed = true
