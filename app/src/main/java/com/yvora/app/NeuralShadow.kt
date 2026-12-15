@@ -33,13 +33,13 @@ internal class NeuralShadow(private val model: AdaptiveModel, val slot: Int,
     fun resetWindow() { capture = null; event = 0; conflict = false; eventDegree = 0.0; minQuality = 1.0 }
     fun observe(frame: NeuralFrame?, fuzzyGesture: String?, now: Long, fuzzyDegree: Double = 0.0, quality: Double = 0.0) {
         if (halted) return
-        if (frame == null || now - frame.timeMs !in 0..250) {
+        if (frame == null || now - frame.timeMs !in 0..NEURAL_MAX_AGE_MS) {
             if (capture != null) skipped++
             resetWindow(); return
         }
         if (capture == null) {
             start = frame.timeMs
-            capture = NeuralCapture(slot,0,start)
+            capture = NeuralCapture(slot,0,start,NEURAL_MAX_GAP_MS,NEURAL_MAX_AGE_MS)
         }
         val active = capture ?: return
         active.observe(frame)
@@ -48,7 +48,9 @@ internal class NeuralShadow(private val model: AdaptiveModel, val slot: Int,
         minQuality = if (quality.isFinite() && quality in 0.0..1.0) minOf(minQuality,quality) else 0.0
         if (next > 0) { event = next; eventDegree = fuzzyDegree }
         if (active.invalid || active.expired(now)) { skipped++; resetWindow(); return }
-        if (frame.timeMs - start < NEURAL_WINDOW_MS) return
+        val elapsedWindow = frame.timeMs - start
+        if (elapsedWindow > NEURAL_MAX_WINDOW_MS) { skipped++; resetWindow(); return }
+        if (!neuralWindowReady(elapsedWindow,active.count)) return
         val sample = active.finish(now)
         if (sample == null || conflict) { skipped++; resetWindow(); return }
         val t = clock()
