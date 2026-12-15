@@ -11,7 +11,8 @@ internal data class NeuralSample(val speed: Double, val rightAlignment: Double,
     fun csv() = listOf(speed, rightAlignment, displacement, openness, label).joinToString(",")
 }
 
-internal class NeuralCapture(val slot: Int, private val label: Int, private val started: Long) {
+internal class NeuralCapture(val slot: Int, private val label: Int, private val started: Long,
+    private val maxGapMs: Long = 250L, private val maxAgeMs: Long = 250L) {
     init { require(slot in 0..1 && label in 0..2) }
     private var first: NeuralFrame? = null
     private var last: NeuralFrame? = null
@@ -34,7 +35,7 @@ internal class NeuralCapture(val slot: Int, private val label: Int, private val 
         val prev = last
         if (prev != null) {
             val dt = frame.timeMs - prev.timeMs
-            if (dt <= 0 || dt > 250 || count >= 180) { invalid = true; return }
+            if (dt <= 0 || dt > maxGapMs || count >= 180) { invalid = true; return }
             distance += hypot(frame.x - prev.x, frame.y - prev.y)
         } else first = frame
         last = frame
@@ -44,7 +45,7 @@ internal class NeuralCapture(val slot: Int, private val label: Int, private val 
     fun finish(now: Long): NeuralSample? {
         val a = first ?: return null
         val b = last ?: return null
-        if (invalid || expired(now) || now - b.timeMs !in 0..250 || count < 5 ||
+        if (invalid || expired(now) || now - b.timeMs !in 0..maxAgeMs || count < 5 ||
             b.timeMs - a.timeMs < 200) return null
         val dx = b.x - a.x
         val dy = b.y - a.y
