@@ -204,20 +204,24 @@ class YvoraService : LifecycleService() {
     }
 
     internal fun startNeuralCapture(slot: Int, label: Int): Boolean {
-        if (!cameraRunning || !calibrationMode || slot !in 0..1 || label !in 0..2 ||
+        if (!cameraRunning || !calibrationMode || thermalPolicy.warm || slot !in 0..1 || label !in 0..2 ||
             YvoraAccessibilityService.aiActive() || YvoraAccessibilityService.zoomBusy()) return false
         finishNeuralTrial("capture_started")
         stopNeuralShadow()
         cancelMotionTraining()
         cancelPoseTraining()
-        neuralCapture = MatchedNeuralCapture(slot, label, SystemClock.uptimeMillis())
+        neuralCapture = MatchedNeuralCapture(slot, label, SystemClock.uptimeMillis(), leadMs=2000L, timeoutMs=8000L)
         return true
     }
+    internal fun neuralCaptureState(): NeuralCaptureState =
+        neuralCapture?.state(SystemClock.uptimeMillis()) ?: NeuralCaptureState.CANCELLED
+    internal fun neuralCaptureCountdown(): Long =
+        neuralCapture?.remainingCountdown(SystemClock.uptimeMillis()) ?: 0L
     internal fun cancelNeuralCapture() { neuralCapture = null }
     internal fun finishNeuralCapture(): NeuralSample? {
         val active = neuralCapture ?: return null
         neuralCapture = null
-        return if (cameraRunning && calibrationMode && !YvoraAccessibilityService.aiActive())
+        return if (cameraRunning && calibrationMode && !thermalPolicy.warm && !YvoraAccessibilityService.aiActive() && !YvoraAccessibilityService.zoomBusy())
             active.finish(SystemClock.uptimeMillis()) else null
     }
     private var motionTraining:MotionTraining?=null
@@ -758,7 +762,7 @@ class YvoraService : LifecycleService() {
             return NeuralFrame(result.timestampMs(),centerX,centerY,open)
         }
         neuralCapture?.let { capture ->
-            if (!calibrationMode || capture.expired(now) || YvoraAccessibilityService.aiActive() ||
+            if (!calibrationMode || thermalPolicy.warm || YvoraAccessibilityService.aiActive() ||
                 YvoraAccessibilityService.zoomBusy()) cancelNeuralCapture()
             else capture.observe(neuralFrame(capture.slot),now)
         }
