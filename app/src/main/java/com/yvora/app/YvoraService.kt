@@ -217,6 +217,8 @@ class YvoraService : LifecycleService() {
         neuralCapture?.state(SystemClock.uptimeMillis()) ?: NeuralCaptureState.CANCELLED
     internal fun neuralCaptureCountdown(): Long =
         neuralCapture?.remainingCountdown(SystemClock.uptimeMillis()) ?: 0L
+    internal fun neuralCaptureFrameCount(): Int = neuralCapture?.frameCount ?: 0
+    internal fun neuralCaptureFailureReason(): String = neuralCapture?.failureReason ?: ""
     internal fun cancelNeuralCapture() { neuralCapture = null }
     internal fun finishNeuralCapture(): NeuralSample? {
         val active = neuralCapture ?: return null
