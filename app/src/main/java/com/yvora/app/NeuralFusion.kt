@@ -1,6 +1,14 @@
 package com.yvora.app
 
 internal const val NEURAL_WINDOW_MS = 600L
+internal const val NEURAL_MAX_WINDOW_MS = 1600L
+internal const val NEURAL_MAX_GAP_MS = 350L
+internal const val NEURAL_MAX_AGE_MS = 350L
+internal const val NEURAL_MIN_FRAMES = 5
+
+// Identical bounded timing for guided capture and shadow inference.
+internal fun neuralWindowReady(elapsed: Long, count: Int) =
+    elapsed in NEURAL_WINDOW_MS..NEURAL_MAX_WINDOW_MS && count >= NEURAL_MIN_FRAMES
 
 // Explicitly labeled window, using the same aggregation and stopping rule as shadow.
 internal enum class NeuralCaptureState { COUNTDOWN, WAITING_HAND, RECORDING, COMPLETE, INVALID, TIMEOUT, CANCELLED }
@@ -12,6 +20,9 @@ internal class MatchedNeuralCapture(val slot: Int, private val label: Int, priva
     private var firstTime = 0L
     private var failed = false
     private var ready: NeuralSample? = null
+    var failureReason = ""
+        private set
+    val frameCount: Int get() = active?.count ?: 0
     fun expired(now: Long) = now - started > timeoutMs
     fun remainingCountdown(now: Long) = (started + leadMs - now).coerceAtLeast(0L)
     fun state(now: Long): NeuralCaptureState = when {
@@ -26,20 +37,24 @@ internal class MatchedNeuralCapture(val slot: Int, private val label: Int, priva
         if (failed || ready != null) return
         if (expired(now)) return
         if (now - started < leadMs) return
-        if (frame == null || now - frame.timeMs !in 0..250 || frame.timeMs < started + leadMs) {
-            if (active != null) failed = true
+        if (frame == null || now - frame.timeMs !in 0..NEURAL_MAX_AGE_MS || frame.timeMs < started + leadMs) {
+            if (active != null) { failed = true; failureReason = if(frame==null) "hand_lost" else "stale_frame" }
             return
         }
         if (active == null) {
             firstTime = frame.timeMs
-            active = NeuralCapture(slot, label, firstTime)
+            active = NeuralCapture(slot, label, firstTime, NEURAL_MAX_GAP_MS, NEURAL_MAX_AGE_MS)
         }
         val window = active ?: return
         window.observe(frame)
-        if (window.invalid) { failed = true; return }
-        if (frame.timeMs - firstTime >= NEURAL_WINDOW_MS) {
+        if (window.invalid) { failed = true; failureReason = "frame_gap_or_invalid"; return }
+        val elapsed = frame.timeMs - firstTime
+        if (elapsed > NEURAL_MAX_WINDOW_MS) {
+            failed = true; failureReason = "insufficient_frames"; return
+        }
+        if (neuralWindowReady(elapsed,window.count)) {
             ready = window.finish(now)
-            if (ready == null) failed = true
+            if (ready == null) { failed = true; failureReason = "invalid_window" }
         }
     }
     fun finish(now: Long): NeuralSample? = if (failed || expired(now)) null else ready
