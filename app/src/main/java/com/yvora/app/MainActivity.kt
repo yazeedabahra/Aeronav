@@ -269,7 +269,7 @@ class MainActivity : LocalizedActivity() {
                         NeuralCaptureState.WAITING_HAND -> button.text = localized("Show selected hand (tap to cancel)","أظهر اليد المحددة (اضغط للإلغاء)")
                         NeuralCaptureState.RECORDING -> {
                             val frames = service.neuralCaptureFrameCount()
-                            button.text = localized("Recording • "+frames+" frames","جاري التسجيل • "+frames+" إطارات")
+                            button.text = localized("Move NOW • "+frames+" frames","حرّك إيدك الآن • "+frames+" إطارات")
                         }
                         else -> {
                             neuralCapturePoll = null
