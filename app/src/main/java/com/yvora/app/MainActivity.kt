@@ -43,6 +43,9 @@ class MainActivity : LocalizedActivity() {
     private lateinit var linkSwitch:Switch
     private lateinit var handPicker:android.widget.Spinner
     private lateinit var autoButton:Button
+    private var neuralRecording = false
+    private var neuralCapturePoll: Runnable? = null
+    private var neuralWorker: Thread? = null
     private var capturing=false
     private var lastSampleUpdate = -1000L
     private var lastUiUpdate = -1000L
@@ -107,7 +110,10 @@ class MainActivity : LocalizedActivity() {
                     lastUiUpdate = now
                     txtEngineState.text = if (service.pauseReason != null) localized("Paused","متوقف مؤقتًا") else if (handDetected) localized("Tracking active","التتبع نشط") else localized("Searching","جاري البحث")
                     txtEngineState.setTextColor(tint(if (handDetected) R.color.accent_green else R.color.accent))
-                    txtStatus.text = "$summary\n${uiStatus(debugInfo)}\n${uiStatus(service.gestureDispatch)}"
+                    val rehearsal = service.neuralShadowSnapshot()?.let { shadow ->
+                        "\n"+localized("Virtual page: ","الصفحة الافتراضية: ")+shadow.rehearsalPage+"/5 | "+localized("Proposals: ","المقترحات: ")+shadow.fusionCandidates
+                    } ?: ""
+                    txtStatus.text = "$summary\n${uiStatus(debugInfo)}\n${uiStatus(service.gestureDispatch)}"+rehearsal
                     val rate = service.resultRate
                     txtResultRate.text = if (rate > 0f) String.format(java.util.Locale.ROOT, "%.1f", rate) + " /s" else "—"
                     txtFrameAge.text = if (service.frameAgeMs >= 0) "${service.frameAgeMs} ms" else "—"
@@ -137,6 +143,7 @@ class MainActivity : LocalizedActivity() {
         bindViews()
         setupButtons()
         setupCalibration()
+        setupNeuralCapture()
         findViewById<Switch>(R.id.switchResponsiveCursor).apply {
             isChecked=CameraSettings.readResponsive(this@MainActivity)
             setOnCheckedChangeListener { _,enabled->
@@ -201,12 +208,276 @@ class MainActivity : LocalizedActivity() {
 
     override fun onPause() {
         super.onPause()
+        neuralWorker?.interrupt()
+        neuralWorker = null
+        YvoraService.instance?.finishNeuralTrial("activity_paused")
+        YvoraService.instance?.stopNeuralShadow()
+        YvoraService.instance?.cancelNeuralCapture()
+        neuralRecording = false
+        neuralCapturePoll?.let { findViewById<Button>(R.id.btnNeuralCapture).removeCallbacks(it) }
+        neuralCapturePoll = null
+        findViewById<Button>(R.id.btnNeuralCapture).text = localized("Neural training samples","عينات التدريب العصبي")
         cancelCaptureUi()
         if (safeSwitch.isChecked) {
             // Keep input suppressed until the user explicitly exits safe mode or stops.
             YvoraService.instance?.setCalibrationMode(true)
         }
         YvoraService.statusListener = null
+    }
+
+    private fun setupNeuralCapture() {
+        val button = findViewById<Button>(R.id.btnNeuralCapture)
+        val store = AdaptiveStore(this)
+        val title = localized("Neural training samples","عينات التدريب العصبي")
+        button.text = title
+        fun share(text: String) {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"; putExtra(Intent.EXTRA_TEXT,text)
+            }, title))
+        }
+        fun review(sample: NeuralSample, validation: Boolean, test: Boolean) {
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setMessage(localized("Save four numeric features, class and split locally?","حفظ الخصائص الرقمية الأربع والفئة ومجموعة البيانات محلياً؟"))
+                    .setPositiveButton(localized("Save","حفظ")) { _,_ ->
+                        runCatching { if(test) store.appendTest(sample) else store.append(sample,validation) }.onSuccess { saved ->
+                            toast(if(saved) localized("Sample saved","تم حفظ العينة") else localized("Duplicate, frozen dataset or storage limit reached.","عينة مكررة أو مجموعة مجمّدة أو ممتلئة."))
+                        }.onFailure { toast(localized("Unable to save sample","تعذر حفظ العينة")) }
+                    }.setNegativeButton(localized("Discard","تجاهل"),null).show()
+        }
+        fun startCapture(label: Int, validation: Boolean, test: Boolean = false) {
+            val available = runCatching { if(test) store.current()!=null else store.testExamples().isEmpty() }.getOrDefault(false)
+            if (!available) {
+                toast(localized("Save a model first, or clear independent test data before further training.","احفظ نموذجاً أولاً، أو امسح الاختبار المستقل قبل متابعة التدريب.")); return
+            }
+            val service = YvoraService.instance
+            if (service == null || !safeSwitch.isChecked || !service.isCalibrating ||
+                !service.startNeuralCapture(selectedHand,label)) {
+                toast(localized("Start engine and enable safe calibration first.","شغّل المحرك وفعّل المعايرة الآمنة أولاً."))
+                return
+            }
+            neuralRecording = true
+            val poll = object : Runnable {
+                override fun run() {
+                    if (neuralCapturePoll !== this || !neuralRecording) return
+                    val state = if (YvoraService.instance === service && safeSwitch.isChecked)
+                        service.neuralCaptureState() else NeuralCaptureState.CANCELLED
+                    when(state) {
+                        NeuralCaptureState.COUNTDOWN -> {
+                            val seconds = (service.neuralCaptureCountdown()+999)/1000
+                            button.text = localized("Get ready: "+seconds+" (tap to cancel)","استعد: "+seconds+" (اضغط للإلغاء)")
+                        }
+                        NeuralCaptureState.WAITING_HAND -> button.text = localized("Show selected hand (tap to cancel)","أظهر اليد المحددة (اضغط للإلغاء)")
+                        NeuralCaptureState.RECORDING -> {
+                            val frames = service.neuralCaptureFrameCount()
+                            button.text = localized("Move NOW • "+frames+" frames","حرّك إيدك الآن • "+frames+" إطارات")
+                        }
+                        else -> {
+                            neuralCapturePoll = null
+                            neuralRecording = false
+                            button.text = title
+                            val sample = if (state == NeuralCaptureState.COMPLETE) service.finishNeuralCapture() else null
+                            val failure = service.neuralCaptureFailureReason()
+                            val frames = service.neuralCaptureFrameCount()
+                            service.cancelNeuralCapture()
+                            if(sample != null) review(sample,validation,test)
+                            else toast(when(state) {
+                                NeuralCaptureState.TIMEOUT -> localized("No complete sample in 8 seconds. Check hand visibility.","لم تكتمل العينة خلال 8 ثوانٍ. تأكد من ظهور اليد.")
+                                NeuralCaptureState.INVALID -> when(failure) {
+                                    "hand_lost" -> localized("Selected hand lost. Keep it visible.","اختفى تتبّع اليد المحددة. أبقِها واضحة.")
+                                    "stale_frame" -> localized("Camera result arrived too late.","تأخرت نتيجة الكاميرا.")
+                                    "frame_gap_or_invalid" -> localized("Frame gap too large or invalid landmarks. Frames: "+frames,"الفاصل بين الإطارات كبير أو نقاط اليد غير صالحة. الإطارات: "+frames)
+                                    "insufficient_frames" -> localized("Too few frames within capture window. Frames: "+frames,"عدد الإطارات غير كافٍ ضمن مهلة التسجيل. الإطارات: "+frames)
+                                    else -> localized("Invalid sample. Frames: "+frames,"عينة غير صالحة. الإطارات: "+frames)
+                                }
+                                else -> localized("Capture cancelled or engine unavailable.","تم إلغاء التسجيل أو المحرك غير متاح.")
+                            })
+                            return
+                        }
+                    }
+                    button.postDelayed(this,50L)
+                }
+            }
+            neuralCapturePoll = poll
+            poll.run()
+        }
+        fun train() {
+            if (YvoraService.instance != null) {
+                toast(localized("Stop the engine before local training.","أوقف المحرك قبل التدريب المحلي."))
+                return
+            }
+            val snapshot = runCatching { check(store.testExamples().isEmpty()); store.examples() to store.current() }.getOrElse {
+                toast(localized("Unable to read training data or model.","تعذّر قراءة البيانات أو النموذج."))
+                return
+            }
+            button.text = localized("Training locally…","التدريب المحلي…")
+            val worker = Thread {
+                val self = Thread.currentThread()
+                val result = runCatching { AdaptiveLearning.train(snapshot.first,snapshot.second) }
+                runOnUiThread {
+                    if (neuralWorker !== self) return@runOnUiThread
+                    neuralWorker = null
+                    button.text = title
+                    if (YvoraService.instance != null) {
+                        toast(localized("Training discarded because engine restarted.","تم تجاهل التدريب لأن المحرك أُعيد تشغيله."))
+                        return@runOnUiThread
+                    }
+                    result.onSuccess { trained ->
+                        val saved = trained.accepted && runCatching { store.promote(trained) }.isSuccess
+                        val accuracy = (100*trained.metrics.accuracy).toInt()
+                        val recalls = trained.metrics.recall.joinToString(" / ") { (it*100).toInt().toString()+"%" }
+                        val status = if(saved) localized("Experimental model saved.","تم حفظ النموذج التجريبي.")
+                            else localized("Candidate not saved; existing model unchanged.","لم يُحفظ النموذج الجديد؛ النموذج السابق لم يتغير.")
+                        androidx.appcompat.app.AlertDialog.Builder(this)
+                            .setTitle(status)
+                            .setMessage(localized("Validation accuracy: $accuracy%. Recall (other/right/left): $recalls. No neural gesture dispatch.",
+                                "دقة التحقق: $accuracy%. استدعاء الفئات (أخرى/يمين/يسار): $recalls. التنفيذ العصبي معطّل."))
+                            .setPositiveButton(localized("OK","حسناً"),null).show()
+                    }.onFailure {
+                        toast(localized("Training failed. Need 10 distinct training and 5 validation samples per class, valid data and model.",
+                            "تعذّر التدريب. يلزم 10 عينات تدريب و5 تحقق مختلفة لكل فئة وبيانات ونموذج صالحان."))
+                    }
+                }
+            }
+            neuralWorker = worker
+            worker.start()
+        }
+        button.setOnClickListener {
+            if (neuralWorker != null) return@setOnClickListener
+            if (neuralRecording) {
+                neuralCapturePoll?.let { button.removeCallbacks(it) }
+                neuralCapturePoll = null
+                neuralRecording = false
+                YvoraService.instance?.cancelNeuralCapture()
+                button.text = title
+                toast(localized("Capture cancelled.","تم إلغاء التسجيل."))
+                return@setOnClickListener
+            }
+            val samples = runCatching { store.examples() }.getOrElse {
+                toast(localized("Cannot read dataset.","تعذّرت قراءة البيانات.")); return@setOnClickListener
+            }
+            val counts = (0..2).joinToString(" / ") { k -> samples.count { it.label==k && !it.validation }.toString()+":"+samples.count { it.label==k && it.validation } }
+            val choices = arrayOf(localized("Record training example","تسجيل عينة تدريب"),
+                localized("Record separate validation example","تسجيل عينة تحقق منفصلة"),
+                localized("Train locally (engine stopped)","تدريب محلي (المحرك متوقف)"),
+                localized("Share V3 CSV","مشاركة CSV الإصدار الثالث"),
+                localized("Delete V3 samples and model","حذف عينات ونموذج الإصدار الثالث"),
+                localized("Share legacy V1 CSV","مشاركة CSV الإصدار الأول"),
+                localized("Delete legacy V1 samples","حذف عينات الإصدار الأول"),
+                localized("Start shadow comparison","بدء المقارنة العصبية الصامتة"),
+                localized("View and stop shadow comparison","عرض وإيقاف المقارنة الصامتة"),
+                localized("Share legacy V2 CSV","مشاركة CSV الإصدار الثاني"),
+                localized("Delete legacy V2 samples and model","حذف عينات ونموذج الإصدار الثاني"),
+                localized("Record independent test window","تسجيل عينة اختبار مستقل"),
+                localized("Evaluate frozen model (engine stopped)","تقييم النموذج المجمّد (المحرك متوقف)"),
+                localized("Share independent test CSV","مشاركة CSV الاختبار المستقل"),
+                localized("Delete independent test set","حذف مجموعة الاختبار المستقل"),
+                localized("Start device performance trial","بدء اختبار أداء الهاتف"),
+                localized("View and share performance report","عرض ومشاركة تقرير الأداء"))
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(localized("Train:validation by class (other/right/left): $counts. Record validation in separate sessions. Choose a class, keep your hand visible, wait for the 2s countdown and move when recording starts. Recording finishes automatically.",
+                    "تدريب:تحقق لكل فئة (أخرى/يمين/يسار): $counts. سجّل التحقق بجلسات منفصلة. اختر الفئة وأبقِ اليد واضحة، انتظر العد التنازلي لثانيتين وتحرّك عند بدء التسجيل. ينتهي التسجيل تلقائياً."))
+                .setItems(choices) { _, choice ->
+                    when (choice) {
+                        0,1,11 -> androidx.appcompat.app.AlertDialog.Builder(this)
+                            .setTitle(localized("Choose class","اختر الفئة"))
+                            .setItems(arrayOf(localized("Other movement","حركة أخرى"),localized("Right swipe","سحب لليمين"),localized("Left swipe","سحب لليسار"))) { _, label ->
+                                startCapture(label,choice==1,choice==11)
+                            }.setNegativeButton(localized("Cancel","إلغاء"),null).show()
+                        2 -> train()
+                        15 -> {
+                            val service=YvoraService.instance
+                            if(service==null || !service.startNeuralTrial())
+                                toast(localized("Use normal safe calibration, a cool device, and a ready camera. Stop other trials first.",
+                                    "فعّل المعايرة الآمنة والوضع العادي وانتظر الكاميرا. أوقف الاختبارات الأخرى أولاً."))
+                            else toast(localized("Performance trial started. Keep the scene and settings fixed.",
+                                "بدأ اختبار الأداء. حافظ على المشهد والإعدادات نفسها."))
+                        }
+                        16 -> {
+                            val report=YvoraService.instance?.finishNeuralTrial()
+                            if(report==null) toast(localized("No report available in this engine session.","لا يوجد تقرير في جلسة المحرك الحالية."))
+                            else androidx.appcompat.app.AlertDialog.Builder(this)
+                                .setTitle(localized("Device performance report","تقرير أداء الهاتف"))
+                                .setMessage(report)
+                                .setPositiveButton(localized("Share","مشاركة")) { _,_ -> share(report) }
+                                .setNegativeButton(localized("Close","إغلاق"),null).show()
+                        }
+                        12 -> {
+                            if(YvoraService.instance!=null) {
+                                toast(localized("Stop the engine first.","أوقف المحرك أولاً."))
+                            } else runCatching { store.evaluateTest() }.onSuccess { report ->
+                                val matrix=report.matrix.joinToString("\n"){it.joinToString(" | ")}
+                                val accuracy=(100*report.accuracy).toInt()
+                                val recall=report.recall.joinToString(" / "){(100*it).toInt().toString()+"%"}
+                                val falseRate=(100*report.falseSwipeRate).toInt()
+                                val missedRate=(100*report.missedSwipeRate).toInt()
+                                val screen=NeuralReleaseGate.assess(report)
+                                val readiness=if(screen.passesClassifierScreen) localized("Classifier screen passed; physical-device approval still required.","اجتاز فحص المصنّف؛ لا يزال اختبار الهاتف مطلوباً.") else localized("Classifier screen blocked: ","فحص المصنّف لم يجتز: ")+screen.issues.joinToString(", "){ issue ->
+                                    when(issue) {
+                                        ReadinessIssue.INVALID_REPORT -> localized("invalid report","تقرير غير صالح")
+                                        ReadinessIssue.INSUFFICIENT_TEST -> localized("need 100 other + 50 per direction","يلزم 100 أخرى و50 لكل اتجاه")
+                                        ReadinessIssue.LOW_RECALL -> localized("recall below 95%","استدعاء أقل من 95%")
+                                        ReadinessIssue.FALSE_SWIPE -> localized("false swipe","سحب خاطئ")
+                                        ReadinessIssue.WRONG_DIRECTION -> localized("wrong direction","اتجاه خاطئ")
+                                        ReadinessIssue.MISSED_SWIPE -> localized("missed swipes above 5%","سحب مفقود فوق 5%")
+                                    }
+                                }
+                                val details=localized("Rows: actual other/right/left. Columns: other/right/left/abstain.",
+                                    "الصفوف: أخرى/يمين/يسار فعلياً. الأعمدة: أخرى/يمين/يسار/امتناع.")
+                                val summary=localized("Windows: "+report.total+" | Accuracy: "+accuracy+"% | Recall: "+recall+
+                                    "\nFalse swipe: "+falseRate+"% | Missed: "+missedRate+"% | Wrong direction: "+report.wrongDirection+
+                                    "\nAbstained: "+report.abstained+"\nClassifier only; no dispatch approval.",
+                                    "العينات: "+report.total+" | الدقة: "+accuracy+"% | الاستدعاء: "+recall+
+                                    "\nسحب خاطئ: "+falseRate+"% | مفقود: "+missedRate+"% | اتجاه خاطئ: "+report.wrongDirection+
+                                    "\nامتناع: "+report.abstained+"\nتقييم المصنّف فقط؛ ليس تصريحاً بالتنفيذ.")
+                                androidx.appcompat.app.AlertDialog.Builder(this).setTitle(localized("Independent evaluation","التقييم المستقل"))
+                                    .setMessage(details+"\n"+matrix+"\n"+summary+"\n"+readiness)
+                                    .setPositiveButton(localized("OK","حسناً"),null).show()
+                            }.onFailure { toast(localized("Need a saved model and 20 separate test windows per class.","يلزم نموذج محفوظ و20 عينة اختبار منفصلة لكل فئة.")) }
+                        }
+                        13 -> runCatching { store.exportTest() }.onSuccess { share(it) }
+                            .onFailure { toast(localized("Export failed","تعذّر التصدير")) }
+                        14 -> androidx.appcompat.app.AlertDialog.Builder(this)
+                            .setMessage(localized("Delete independent tests and unlock training? Collect a fresh test set after retraining.","حذف الاختبار المستقل وإتاحة التدريب؟ سجّل اختباراً جديداً بعد إعادة التدريب."))
+                            .setPositiveButton(localized("Delete","حذف")) { _,_ -> store.clearTest() }
+                            .setNegativeButton(localized("Cancel","إلغاء"),null).show()
+                        7 -> {
+                            val service = YvoraService.instance
+                            val model = runCatching { store.current() }.getOrNull()
+                            if (model == null) toast(localized("Train and save an experimental model first.","درّب واحفظ نموذجاً تجريبياً أولاً."))
+                            else if (service == null || !safeSwitch.isChecked || !service.startNeuralShadow(selectedHand,model))
+                                toast(localized("Requires running engine, normal mode, safe calibration and cool device.","يلزم تشغيل المحرك والوضع العادي والمعايرة الآمنة وحرارة مناسبة."))
+                            else toast(localized("Shadow active; move selected hand. No gestures dispatched.","المراقبة الصامتة نشطة؛ حرّك اليد المحددة. لا تُنفذ أوامر."))
+                        }
+                        8 -> {
+                            val service = YvoraService.instance
+                            val report = service?.neuralShadowSnapshot()
+                            service?.stopNeuralShadow()
+                            if(report==null) toast(localized("No active shadow session.","لا توجد جلسة مراقبة نشطة."))
+                            else {
+                                val counts = listOf(report.compared,report.agreed,report.disagreed,report.abstained,report.skipped).joinToString(" / ")
+                                val times = listOf(report.meanMicros,report.maxMicros).joinToString(" / ")
+                                val fusion = listOf(report.fusionCandidates,report.fusionRejected).joinToString(" / ")
+                                val budget = report.budgetExceeded
+                                val page = report.rehearsalPage
+                                val halted = if (report.budgetHalted) localized("paused; restart required","متوقف؛ يلزم إعادة البدء") else localized("active","نشط")
+                                androidx.appcompat.app.AlertDialog.Builder(this)
+                                    .setTitle(localized("Shadow comparison stopped","تم إيقاف المقارنة الصامتة"))
+                                    .setMessage(localized("Compared / agreed / disagreed / abstained / skipped: $counts\nMean / max prediction time (microseconds): $times\nFusion proposed / rejected: $fusion\nPrediction budget overruns: $budget ($halted)\nVirtual page: $page/5. No real gestures.\nAgreement is not accuracy.",
+                                        "مقارنة / اتفاق / اختلاف / امتناع / تجاوز: $counts\nمتوسط / أقصى زمن للتنبؤ (ميكروثانية): $times\nمقترحات الدمج / المرفوضة: $fusion\nتجاوزات ميزانية التنبؤ: $budget ($halted)\nالصفحة الافتراضية: $page/5. لا أوامر فعلية.\nالاتفاق ليس دقة فعلية."))
+                                    .setPositiveButton(localized("OK","حسناً"),null).show()
+                            }
+                        }
+                        3,5,9 -> runCatching { when(choice) { 3 -> store.export(); 9 -> AdaptiveStore(this,2).export(); else -> NeuralDataset(this).export() } }.onSuccess { share(it) }
+                            .onFailure { toast(localized("Export failed","تعذّر التصدير")) }
+                        4,6,10 -> androidx.appcompat.app.AlertDialog.Builder(this)
+                            .setMessage(localized("Delete selected data permanently?","حذف البيانات المحددة نهائياً؟"))
+                            .setPositiveButton(localized("Delete","حذف")) { _,_ ->
+                                runCatching { when(choice) { 4 -> store.clear(); 10 -> AdaptiveStore(this,2).clear(); else -> NeuralDataset(this).clear() } }
+                                    .onFailure { toast(localized("Delete failed","تعذّر الحذف")) }
+                            }.setNegativeButton(localized("Cancel","إلغاء"),null).show()
+                    }
+                }.setNegativeButton(localized("Cancel","إلغاء"),null).show()
+        }
     }
 
     private fun bindViews() {
