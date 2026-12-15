@@ -267,17 +267,28 @@ class MainActivity : LocalizedActivity() {
                             button.text = localized("Get ready: "+seconds+" (tap to cancel)","استعد: "+seconds+" (اضغط للإلغاء)")
                         }
                         NeuralCaptureState.WAITING_HAND -> button.text = localized("Show selected hand (tap to cancel)","أظهر اليد المحددة (اضغط للإلغاء)")
-                        NeuralCaptureState.RECORDING -> button.text = localized("Move NOW • recording…","حرّك إيدك الآن • تسجيل…")
+                        NeuralCaptureState.RECORDING -> {
+                            val frames = service.neuralCaptureFrameCount()
+                            button.text = localized("Recording • "+frames+" frames","جاري التسجيل • "+frames+" إطارات")
+                        }
                         else -> {
                             neuralCapturePoll = null
                             neuralRecording = false
                             button.text = title
                             val sample = if (state == NeuralCaptureState.COMPLETE) service.finishNeuralCapture() else null
+                            val failure = service.neuralCaptureFailureReason()
+                            val frames = service.neuralCaptureFrameCount()
                             service.cancelNeuralCapture()
                             if(sample != null) review(sample,validation,test)
                             else toast(when(state) {
                                 NeuralCaptureState.TIMEOUT -> localized("No complete sample in 8 seconds. Check hand visibility.","لم تكتمل العينة خلال 8 ثوانٍ. تأكد من ظهور اليد.")
-                                NeuralCaptureState.INVALID -> localized("Tracking interrupted or too few frames. Keep hand visible and try again.","انقطع التتبع أو عدد الإطارات قليل. أبقِ اليد واضحة وحاول مجدداً.")
+                                NeuralCaptureState.INVALID -> when(failure) {
+                                    "hand_lost" -> localized("Selected hand lost. Keep it visible.","اختفى تتبّع اليد المحددة. أبقِها واضحة.")
+                                    "stale_frame" -> localized("Camera result arrived too late.","تأخرت نتيجة الكاميرا.")
+                                    "frame_gap_or_invalid" -> localized("Frame gap too large or invalid landmarks. Frames: "+frames,"الفاصل بين الإطارات كبير أو نقاط اليد غير صالحة. الإطارات: "+frames)
+                                    "insufficient_frames" -> localized("Too few frames within capture window. Frames: "+frames,"عدد الإطارات غير كافٍ ضمن مهلة التسجيل. الإطارات: "+frames)
+                                    else -> localized("Invalid sample. Frames: "+frames,"عينة غير صالحة. الإطارات: "+frames)
+                                }
                                 else -> localized("Capture cancelled or engine unavailable.","تم إلغاء التسجيل أو المحرك غير متاح.")
                             })
                             return
