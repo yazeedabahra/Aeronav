@@ -3,17 +3,30 @@ package com.yvora.app
 internal const val NEURAL_WINDOW_MS = 600L
 
 // Explicitly labeled window, using the same aggregation and stopping rule as shadow.
-internal class MatchedNeuralCapture(val slot: Int, private val label: Int, private val started: Long) {
+internal enum class NeuralCaptureState { COUNTDOWN, WAITING_HAND, RECORDING, COMPLETE, INVALID, TIMEOUT, CANCELLED }
+
+internal class MatchedNeuralCapture(val slot: Int, private val label: Int, private val started: Long,
+    private val leadMs: Long = 500L, private val timeoutMs: Long = 5000L) {
+    init { require(slot in 0..1 && label in 0..2 && leadMs in 0..5000 && timeoutMs > leadMs + NEURAL_WINDOW_MS) }
     private var active: NeuralCapture? = null
     private var firstTime = 0L
     private var failed = false
     private var ready: NeuralSample? = null
-    fun expired(now: Long) = now - started > 5000L
+    fun expired(now: Long) = now - started > timeoutMs
+    fun remainingCountdown(now: Long) = (started + leadMs - now).coerceAtLeast(0L)
+    fun state(now: Long): NeuralCaptureState = when {
+        failed -> NeuralCaptureState.INVALID
+        expired(now) -> NeuralCaptureState.TIMEOUT
+        ready != null -> NeuralCaptureState.COMPLETE
+        remainingCountdown(now)>0 -> NeuralCaptureState.COUNTDOWN
+        active == null -> NeuralCaptureState.WAITING_HAND
+        else -> NeuralCaptureState.RECORDING
+    }
     fun observe(frame: NeuralFrame?, now: Long) {
         if (failed || ready != null) return
         if (expired(now)) { failed = true; return }
-        if (now - started < 500L) return
-        if (frame == null || now - frame.timeMs !in 0..250 || frame.timeMs < started + 500L) {
+        if (now - started < leadMs) return
+        if (frame == null || now - frame.timeMs !in 0..250 || frame.timeMs < started + leadMs) {
             if (active != null) failed = true
             return
         }
