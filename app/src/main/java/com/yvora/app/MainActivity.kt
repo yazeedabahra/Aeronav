@@ -182,6 +182,11 @@ class MainActivity : LocalizedActivity() {
         findViewById<Button>(R.id.btnPersonalStudio).setOnClickListener { startActivity(Intent(this,PersonalGestureActivity::class.java)) }
         findViewById<Button>(R.id.btnFuzzyLab).setOnClickListener { startActivity(Intent(this,FuzzyLabActivity::class.java)) }
         findViewById<Button>(R.id.btnAiCore).setOnClickListener { startActivity(Intent(this, AiLabActivity::class.java)) }
+        val diagnosticsButton = Button(this).apply {
+            text = localized("Drag diagnostics","تشخيص السحب")
+            setOnClickListener { startActivity(Intent(this@MainActivity, DragDiagnosticsActivity::class.java)) }
+        }
+        (findViewById<Button>(R.id.btnAiCore).parent as? android.view.ViewGroup)?.addView(diagnosticsButton)
         findViewById<Button>(R.id.btnTutorial).setOnClickListener {
             startActivity(Intent(this,TutorialActivity::class.java))
         }
