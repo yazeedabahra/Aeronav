@@ -55,7 +55,7 @@ class YvoraAccessibilityService : AccessibilityService() {
         internal fun zoomBusy():Boolean = instance?.zoomInProgress==true
         internal fun performZoom(action:ZoomAction):Boolean = instance?.doTransform(action,null)==true
         internal fun performRotation(action:RotationAction):Boolean = instance?.doTransform(null,action)==true
-        internal fun prepareAiPlan(actions:List<AiAction>):Boolean = !zoomBusy() && instance?.aiSession?.prepare(actions) == true
+        internal fun prepareAiPlan(actions:List<AiAction>):Boolean = !dragBusy() && !zoomBusy() && instance?.aiSession?.prepare(actions) == true
         internal fun aiActive():Boolean = instance?.aiSession?.active == true
         internal fun aiRunning():Boolean = instance?.aiSession?.running == true
         internal fun stopAi(message:String?=null) { instance?.aiSession?.cancel(message) }

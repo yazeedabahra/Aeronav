@@ -20,8 +20,19 @@ internal data class ControlRange(
     fun mapX(x: Float) = ((x - left) / width).coerceIn(0f, 1f)
     fun mapY(y: Float) = ((y - top) / height).coerceIn(0f, 1f)
 
-    // Slightly expand the reachable pointer range without a discontinuous jump.
-    fun pointerX(x:Float)=edgeCompensation(mapX(x))
-    fun pointerY(y:Float)=edgeCompensation(mapY(y))
-    private fun edgeCompensation(value:Float)=((value-.025f)/.95f).coerceIn(0f,1f)
+    /*
+     * With the untouched full-camera range, the palm centre naturally occupies
+     * only the middle portion of the image. Expand that usable motion to the
+     * complete screen range. Explicitly calibrated/custom ranges already map
+     * the user's comfortable extremes to 0..1, so retain only a small margin.
+     */
+    fun pointerX(x: Float) = pointerRange(mapX(x), widthPercent)
+    fun pointerY(y: Float) = pointerRange(mapY(y), heightPercent)
+
+    private fun pointerRange(value: Float, configuredPercent: Int): Float =
+        if (configuredPercent >= 100) {
+            ((value - 0.15f) / 0.70f).coerceIn(0f, 1f)
+        } else {
+            ((value - 0.025f) / 0.95f).coerceIn(0f, 1f)
+        }
 }
