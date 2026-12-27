@@ -40,6 +40,7 @@ internal class ContinuousDrag(private val service: AccessibilityService) {
     private var lastUpdate = 0L
     private var moveAfter = 0L
     private var generation = 0L
+    private var firstTrackingUpdateRecorded = false
 
     val busy: Boolean
         get() = synchronized(stateLock) { active }
@@ -53,7 +54,12 @@ internal class ContinuousDrag(private val service: AccessibilityService) {
      */
     fun start(px: Float, py: Float): Boolean {
         synchronized(stateLock) {
-            if (active || !px.isFinite() || !py.isFinite()) return false
+            if (active || !px.isFinite() || !py.isFinite()) {
+                DragDiagnostics.record("DRAG_START_REJECTED", if (active) "already_active" else "invalid_position")
+                return false
+            }
+            DragDiagnostics.record("DRAG_START_REQUESTED")
+            firstTrackingUpdateRecorded = false
             active = true
             ending = false
             cancelling = false
@@ -64,10 +70,18 @@ internal class ContinuousDrag(private val service: AccessibilityService) {
             targetX = px
             targetY = py
             lastUpdate = SystemClock.uptimeMillis()
+            if (!firstTrackingUpdateRecorded) {
+                firstTrackingUpdateRecorded = true
+                DragDiagnostics.record("FIRST_TRACKING_UPDATE")
+            }
             moveAfter = lastUpdate + ViewConfiguration.getLongPressTimeout() + 80L
         }
 
-        if (handler.post { pump() }) return true
+        if (handler.post { pump() }) {
+            DragDiagnostics.record("START_QUEUED_ON_MAIN")
+            return true
+        }
+        DragDiagnostics.record("START_QUEUE_FAILED", "main_looper_post_false")
         synchronized(stateLock) { clearLocked() }
         Log.w(TAG, "Could not schedule drag start on the main looper")
         return false
@@ -87,17 +101,20 @@ internal class ContinuousDrag(private val service: AccessibilityService) {
     fun finish(cancel: Boolean = false) {
         val shouldPump = synchronized(stateLock) {
             if (!active) return
+            DragDiagnostics.record(if (cancel) "FINISH_REQUESTED_CANCEL" else "FINISH_REQUESTED_DROP")
             if (cancel) cancelling = true
             ending = true
             !inFlight
         }
         if (shouldPump && !handler.post { pump() }) {
+            DragDiagnostics.record("FINISH_QUEUE_FAILED", "main_looper_post_false")
             synchronized(stateLock) { clearLocked() }
             Log.w(TAG, "Could not schedule drag finish on the main looper")
         }
     }
 
     fun disconnected() {
+        DragDiagnostics.record("SERVICE_DISCONNECTED")
         synchronized(stateLock) { clearLocked() }
     }
 
@@ -110,6 +127,7 @@ internal class ContinuousDrag(private val service: AccessibilityService) {
             if (!ending && now - lastUpdate > TRACKING_TIMEOUT_MS) {
                 ending = true
                 cancelling = true
+                DragDiagnostics.record("TRACKING_TIMEOUT", "gap_ms=${now - lastUpdate}")
                 Log.w(TAG, "Drag cancelled because hand tracking timed out")
             }
 
@@ -136,6 +154,7 @@ internal class ContinuousDrag(private val service: AccessibilityService) {
                 )
 
                 inFlight = true
+                DragDiagnostics.record(if (previous == null) "INITIAL_DISPATCH_ATTEMPT" else "CONTINUATION_DISPATCH_ATTEMPT", if (final) "final=true" else "final=false")
                 val callback = object : AccessibilityService.GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) {
                         synchronized(stateLock) {
@@ -144,8 +163,10 @@ internal class ContinuousDrag(private val service: AccessibilityService) {
                             x = nx
                             y = ny
                             previous = stroke
+                            DragDiagnostics.record(if (final) "FINAL_STROKE_COMPLETED" else "STROKE_COMPLETED")
 
                             if (final) {
+                                DragDiagnostics.record("DRAG_SESSION_COMPLETED")
                                 clearLocked()
                             } else if (!handler.post { pump() }) {
                                 Log.w(TAG, "Could not schedule next drag continuation")
@@ -157,6 +178,7 @@ internal class ContinuousDrag(private val service: AccessibilityService) {
                     override fun onCancelled(gestureDescription: GestureDescription?) {
                         synchronized(stateLock) {
                             if (token != generation) return
+                            DragDiagnostics.record("ANDROID_CANCELLED_STROKE", "final=$final")
                             Log.w(TAG, "Android cancelled the active drag stroke")
                             clearLocked()
                         }
@@ -169,10 +191,12 @@ internal class ContinuousDrag(private val service: AccessibilityService) {
                         handler
                     )
                 ) {
+                    DragDiagnostics.record("DISPATCH_REJECTED", "dispatchGesture_returned_false")
                     Log.w(TAG, "Android rejected dispatchGesture for the drag stroke")
                     clearLocked()
                 }
             } catch (error: RuntimeException) {
+                DragDiagnostics.record("DISPATCH_EXCEPTION", error.javaClass.simpleName)
                 Log.e(TAG, "Failed to dispatch drag stroke", error)
                 clearLocked()
             }
