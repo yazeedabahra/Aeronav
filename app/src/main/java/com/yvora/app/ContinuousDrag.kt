@@ -138,6 +138,7 @@ internal class ContinuousDrag(private val service: AccessibilityService) {
             val nx = if (!cancelling && previous != null) targetX else x
             val ny = if (!cancelling && previous != null) targetY else y
             val final = ending
+            val cancelSession = cancelling
             val path = Path().apply {
                 moveTo(x, y)
                 if (nx != x || ny != y) lineTo(nx, ny)
@@ -170,9 +171,10 @@ internal class ContinuousDrag(private val service: AccessibilityService) {
                             DragDiagnostics.record(if (final) "FINAL_STROKE_COMPLETED" else "STROKE_COMPLETED")
 
                             if (final) {
-                                DragDiagnostics.record("DRAG_SESSION_COMPLETED")
+                                DragDiagnostics.record(if (cancelSession) "DRAG_SESSION_CANCELLED" else "DRAG_SESSION_COMPLETED")
                                 clearLocked()
                             } else if (!handler.post { pump() }) {
+                                DragDiagnostics.record("CONTINUATION_QUEUE_FAILED", "main_looper_post_false")
                                 Log.w(TAG, "Could not schedule next drag continuation")
                                 clearLocked()
                             }
