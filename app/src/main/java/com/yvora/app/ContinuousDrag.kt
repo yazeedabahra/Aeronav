@@ -69,11 +69,15 @@ internal class ContinuousDrag(private val service: AccessibilityService) {
             y = py
             targetX = px
             targetY = py
-            lastUpdate = SystemClock.uptimeMillis()
+            val now = SystemClock.uptimeMillis()
+            val gap = now - lastUpdate
             if (!firstTrackingUpdateRecorded) {
                 firstTrackingUpdateRecorded = true
                 DragDiagnostics.record("FIRST_TRACKING_UPDATE")
+            } else if (gap >= 200L) {
+                DragDiagnostics.record("TRACKING_GAP", "gap_ms=$gap")
             }
+            lastUpdate = now
             moveAfter = lastUpdate + ViewConfiguration.getLongPressTimeout() + 80L
         }
 
